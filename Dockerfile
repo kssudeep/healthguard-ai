@@ -9,7 +9,9 @@ RUN apt-get update && apt-get install -y \
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-RUN python -m spacy download en_core_web_sm
+# Bake the pretrained chest X-ray weights (~30 MB) into the image so containers
+# don't download them on every start. Research-use weights; see vision agent.
+RUN python -c "import torchxrayvision as xrv; xrv.models.DenseNet(weights='densenet121-res224-all')"
 
 COPY . .
 

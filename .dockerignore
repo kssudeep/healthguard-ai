@@ -1,0 +1,13 @@
+# Keep secrets and local tooling out of the image (COPY . . copied all of it).
+.env
+.env.*
+!.env.example
+venv/
+.venv/
+.git/
+.github/
+.ruff_cache/
+.pytest_cache/
+__pycache__/
+*.pyc
+.DS_Store

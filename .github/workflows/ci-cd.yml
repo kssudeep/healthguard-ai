@@ -34,7 +34,6 @@ jobs:
           # CPU-only torch — the default Linux wheel pulls in several GB of CUDA libraries
           pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
           pip install -r requirements.txt pytest ruff==0.17.6
-          python -m spacy download en_core_web_sm
 
       - name: Lint
         run: ruff check .

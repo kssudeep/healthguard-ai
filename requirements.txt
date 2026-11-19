@@ -8,7 +8,7 @@ numpy
 Pillow
 opencv-python-headless
 pydicom
-spacy
+torchxrayvision==1.5.7
 langchain
 langchain-google-genai
 langchain-groq

@@ -2,7 +2,10 @@
 agents/vision_agent/agent.py
 
 Vision Agent for HealthGuard AI.
-- Loads DenseNet-121 fine-tuned on NIH ChestX-ray14 (14 pathologies)
+- Model: our own fine-tuned DenseNet-121 if VISION_MODEL_WEIGHTS_PATH exists,
+  otherwise TorchXRayVision's pretrained chest X-ray DenseNet-121
+  (densenet121-res224-all). Never a randomly initialised head.
+- 14 NIH ChestX-ray14 pathologies
 - Supports DICOM (.dcm) and standard image formats (PNG, JPEG)
 - Generates Grad-CAM heatmaps for explainability
 - Assesses image quality before inference
@@ -56,12 +59,20 @@ TRANSFORM = T.Compose([
 ])
 
 
+XRV_WEIGHTS = "densenet121-res224-all"
+
+
 class ChestXRayModel(nn.Module):
     """
     DenseNet-121 modified for multi-label classification (14 pathologies).
     Based on the CheXNet architecture (Rajpurkar et al., 2017).
     Final sigmoid instead of softmax — each pathology is independent.
+
+    Only meaningful with weights from ml/vision/train.py: the classifier head
+    is randomly initialised until a checkpoint is loaded.
     """
+
+    version = "healthguard-densenet121"
 
     def __init__(self, num_classes: int = 14, pretrained: bool = True):
         super().__init__()
@@ -86,29 +97,93 @@ class ChestXRayModel(nn.Module):
         """Returns the final conv layer for GradCAM."""
         return self.model.features.denseblock4
 
+    def preprocess(self, img: Image.Image) -> torch.Tensor:
+        """PIL RGB image → normalised 3×224×224 tensor (ImageNet statistics)."""
+        return TRANSFORM(img)
 
-def load_model(weights_path: str = None) -> ChestXRayModel:
+
+class XRVChestModel(nn.Module):
     """
-    Loads model weights. Falls back to ImageNet-pretrained DenseNet
-    if no fine-tuned weights are available (for development).
+    TorchXRayVision DenseNet-121 trained on chest X-rays, outputs reordered to
+    PATHOLOGY_CLASSES.
+
+    Scores are calibrated per pathology so that 0.5 is the model's operating
+    threshold (TorchXRayVision's op_norm) — read ≥ 0.5 as "detected", not as a
+    50% probability.
+
+    Research/demo use only: trained on NIH, PadChest, CheXpert, MIMIC-CXR, Google
+    NIH relabels, OpenI and RSNA, several of which forbid commercial use. A
+    product needs its own weights trained on commercially licensed data.
     """
-    model = ChestXRayModel(num_classes=14, pretrained=True)
+
+    def __init__(self, weights: str = XRV_WEIGHTS):
+        super().__init__()
+        import torchxrayvision as xrv  # lazy: heavy import, and tests mock the model
+
+        self._xrv = xrv
+        self.model = xrv.models.DenseNet(weights=weights)
+        self.version = f"torchxrayvision/{weights}"
+        missing = [c for c in PATHOLOGY_CLASSES if c not in self.model.pathologies]
+        if missing:
+            raise RuntimeError(f"TorchXRayVision model {weights} lacks pathologies: {missing}")
+        self.register_buffer(
+            "class_index",
+            torch.tensor([self.model.pathologies.index(c) for c in PATHOLOGY_CLASSES]),
+            persistent=False,
+        )
+        self._crop = xrv.datasets.XRayCenterCrop()
+        self._resize = xrv.datasets.XRayResizer(224)
+
+    def preprocess(self, img: Image.Image) -> torch.Tensor:
+        """PIL image → 1×224×224 tensor scaled to TorchXRayVision's [-1024, 1024] range."""
+        arr = self._xrv.datasets.normalize(np.asarray(img.convert("L"), dtype=np.float32), 255)
+        arr = self._resize(self._crop(arr[None, ...]))
+        return torch.from_numpy(np.ascontiguousarray(arr)).float()
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.model(x)[:, self.class_index]
+
+    def get_features_layer(self):
+        """Final dense block, for GradCAM."""
+        return self.model.features.denseblock4
+
+
+def describe_vision_backend() -> str:
+    """Human-readable name of the model load_model() will use (without loading it)."""
+    weights_path = settings.VISION_MODEL_WEIGHTS_PATH
     if weights_path and Path(weights_path).exists():
+        return f"densenet121 fine-tuned ({Path(weights_path).name})"
+    return f"torchxrayvision {XRV_WEIGHTS} (pretrained chest X-ray model, research use only)"
+
+
+def load_model(weights_path: str = None) -> nn.Module:
+    """
+    Our fine-tuned checkpoint if one exists, otherwise TorchXRayVision's
+    pretrained chest X-ray model.
+
+    There is deliberately no ImageNet fallback: with a randomly initialised
+    classifier head it returned different "diagnoses" for the same image on
+    every restart and labelled a plain grey square as Pneumothorax.
+    """
+    if weights_path and Path(weights_path).exists():
+        model = ChestXRayModel(num_classes=14, pretrained=False)  # checkpoint supplies every weight
         checkpoint = torch.load(weights_path, map_location="cpu")
         model.load_state_dict(checkpoint["model_state_dict"])
+        model.version = f"healthguard-densenet121:{Path(weights_path).name}"
         logger.info(f"[VisionAgent] Loaded fine-tuned weights from {weights_path}")
     else:
-        logger.warning("[VisionAgent] No weights found — using ImageNet pretrained (demo mode)")
+        model = XRVChestModel()
+        logger.info(f"[VisionAgent] Using {describe_vision_backend()}")
     model.eval()
     return model
 
 
-# Singleton model (loaded once at import time)
-_model: ChestXRayModel = None
+# Singleton model (loaded on first use)
+_model: nn.Module = None
 _device: torch.device = None
 
 
-def get_model() -> tuple[ChestXRayModel, torch.device]:
+def get_model() -> tuple[nn.Module, torch.device]:
     global _model, _device
     if _model is None:
         _device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -171,7 +246,7 @@ def assess_image_quality(img: Image.Image) -> float:
 # ── Grad-CAM generation ───────────────────────────────────────────────────────
 
 def generate_gradcam(
-    model: ChestXRayModel,
+    model: nn.Module,
     tensor: torch.Tensor,
     target_class_idx: int,
     output_path: str,
@@ -221,9 +296,9 @@ def run_vision_agent(state: ClinicalState) -> ClinicalState:
         if quality_score < 0.2:
             logger.warning(f"[VisionAgent] Low quality image: {quality_score:.2f}")
 
-        # 3. Preprocess
+        # 3. Preprocess (each model brings its own preprocessing)
         model, device = get_model()
-        tensor = TRANSFORM(img).to(device)
+        tensor = model.preprocess(img).to(device)
 
         # 4. Inference
         # GradCAM requires gradients - no torch.no_grad()
@@ -234,8 +309,9 @@ def run_vision_agent(state: ClinicalState) -> ClinicalState:
             cls: float(score)
             for cls, score in zip(PATHOLOGY_CLASSES, predictions)
         }
-        # Filter to clinically significant findings (>0.1)
-        significant = {k: v for k, v in pathology_scores.items() if v > 0.1}
+        # Findings the model calls present: at/above its operating threshold (0.5)
+        threshold = settings.VISION_CONFIDENCE_THRESHOLD
+        significant = {k: v for k, v in pathology_scores.items() if v >= threshold}
         top_finding = max(pathology_scores, key=pathology_scores.get)
         top_confidence = pathology_scores[top_finding]
 
@@ -260,7 +336,7 @@ def run_vision_agent(state: ClinicalState) -> ClinicalState:
             gradcam_heatmap_path=gradcam_path,
             image_quality_score=quality_score,
             dicom_metadata=dicom_meta,
-            model_version="densenet121-chestxray14-v2",
+            model_version=str(getattr(model, "version", "unknown")),
             inference_time_ms=elapsed,
         )
 
@@ -285,9 +361,9 @@ def run_vision_agent(state: ClinicalState) -> ClinicalState:
                 "role": "assistant",
                 "agent": "vision_agent",
                 "content": (
-                    f"Vision analysis complete. Primary finding: {top_finding} "
-                    f"(confidence: {top_confidence:.1%}). "
-                    f"Additional findings: {', '.join(list(significant.keys())[:3])}."
+                    f"Vision analysis complete. Highest-scoring finding: {top_finding} "
+                    f"(score {top_confidence:.1%}; ≥{threshold:.0%} = detected). "
+                    f"Detected findings: {', '.join(list(significant.keys())[:3]) or 'none'}."
                 ),
             }],
         }

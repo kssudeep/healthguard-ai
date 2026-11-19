@@ -156,7 +156,14 @@ class TestHealth:
         assert SYNTHESIZER_MODEL in llm
         assert CRITIC_MODEL in llm
 
-    def test_reports_demo_mode_when_no_finetuned_weights(self, client, tmp_path, monkeypatch):
+    def test_reports_pretrained_backend_when_no_finetuned_weights(self, client, tmp_path, monkeypatch):
         monkeypatch.setattr(settings, "VISION_MODEL_WEIGHTS_PATH", str(tmp_path / "missing.pth"))
         vision = client.get("/health").json()["models"]["vision"]
-        assert "imagenet" in vision.lower()
+        assert "torchxrayvision" in vision.lower()
+        assert "research use only" in vision.lower()
+
+    def test_reports_finetuned_weights_when_present(self, client, tmp_path, monkeypatch):
+        weights = tmp_path / "best.pth"
+        weights.write_bytes(b"")
+        monkeypatch.setattr(settings, "VISION_MODEL_WEIGHTS_PATH", str(weights))
+        assert "best.pth" in client.get("/health").json()["models"]["vision"]

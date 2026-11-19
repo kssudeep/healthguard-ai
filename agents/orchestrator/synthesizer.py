@@ -27,6 +27,15 @@ class ClinicalReportSchema(BaseModel):
 SYSTEM_PROMPT = """You are HealthGuard AI, an advanced clinical decision support system.
 Output ONLY valid JSON matching the specified schema. No prose outside the JSON."""
 
+def _fallback_diagnosis(vision) -> str:
+    """Diagnosis used when the LLM response can't be parsed: only a detected finding counts."""
+    if not vision:
+        return "Undetermined"
+    if vision.confidence >= settings.VISION_CONFIDENCE_THRESHOLD:
+        return vision.top_finding
+    return "No significant finding detected on imaging"
+
+
 def build_synthesis_prompt(state: ClinicalState) -> str:
     vision = state.get("vision_findings")
     nlp = state.get("nlp_findings")
@@ -35,12 +44,15 @@ def build_synthesis_prompt(state: ClinicalState) -> str:
 
     vision_section = "VISION FINDINGS:\n"
     if vision:
+        threshold = settings.VISION_CONFIDENCE_THRESHOLD
         pathologies_str = "\n".join(
             f"  - {k}: {v:.1%}" for k, v in sorted(
-                vision.pathologies.items(), key=lambda x: x[1], reverse=True)[:6])
+                vision.pathologies.items(), key=lambda x: x[1], reverse=True)[:6]) or "  - none"
         vision_section += (
-            f"  Top finding: {vision.top_finding} (confidence: {vision.confidence:.1%})\n"
-            f"  Pathologies:\n{pathologies_str}\n"
+            f"  Scores are calibrated so that {threshold:.0%} is the model's detection threshold: "
+            f"≥{threshold:.0%} means the model calls the finding present, below means not detected.\n"
+            f"  Highest-scoring finding: {vision.top_finding} (score: {vision.confidence:.1%})\n"
+            f"  Detected findings (≥{threshold:.0%}):\n{pathologies_str}\n"
             f"  Image quality: {vision.image_quality_score:.1%}\n")
     else:
         vision_section += "  No vision findings available\n"
@@ -92,7 +104,12 @@ def run_synthesizer(state: ClinicalState) -> ClinicalState:
             model=SYNTHESIZER_MODEL,
             google_api_key=settings.GOOGLE_API_KEY,
             temperature=0.15,
-            max_output_tokens=1500,
+            # Thinking tokens count against max_output_tokens. At 1500, ~1200 went
+            # to reasoning and the JSON was cut off (finish_reason=MAX_TOKENS),
+            # so most reports fell back to "Analysis completed with parsing issues".
+            max_output_tokens=8192,
+            thinking_budget=1024,
+            response_mime_type="application/json",
         )
 
         prompt = build_synthesis_prompt(state)
@@ -121,7 +138,7 @@ def run_synthesizer(state: ClinicalState) -> ClinicalState:
             logger.error(f"[Synthesizer] JSON parse error: {e}. Raw: {str(raw_content)[:200]}")
             report_data = {
                 "patient_summary": "Analysis completed with parsing issues.",
-                "primary_diagnosis": state["vision_findings"].top_finding if state.get("vision_findings") else "Undetermined",
+                "primary_diagnosis": _fallback_diagnosis(state.get("vision_findings")),
                 "differential_diagnoses": [],
                 "supporting_evidence": ["Vision analysis completed"],
                 "recommended_actions": ["Consult a licensed radiologist"],

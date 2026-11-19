@@ -29,7 +29,7 @@ from agents.critic_agent.agent import CRITIC_MODEL
 from agents.orchestrator.graph import run_pipeline
 from agents.orchestrator.synthesizer import SYNTHESIZER_MODEL
 from agents.validation_agent.agent import run_validation_agent
-from agents.vision_agent.agent import load_image
+from agents.vision_agent.agent import describe_vision_backend, load_image
 from config.settings import settings
 
 logger = logging.getLogger(__name__)
@@ -74,13 +74,12 @@ v1 = APIRouter(prefix="/api/v1", dependencies=[Depends(require_api_key)])
 
 @app.get("/health", tags=["System"])
 async def health_check():
-    finetuned = Path(settings.VISION_MODEL_WEIGHTS_PATH).exists()
     return {
         "status": "healthy",
         "version": "1.0.0",
         "models": {
-            "vision": "densenet121-chestxray14" if finetuned else "densenet121-imagenet (demo mode, not fine-tuned)",
-            "nlp": "biobert-ner",
+            "vision": describe_vision_backend(),
+            "nlp": "symptom lexicon + d4data/biomedical-ner-all",
             "rag": "faiss-hybrid",
             "llm": f"{SYNTHESIZER_MODEL} (synthesizer) + {CRITIC_MODEL} (critic)",
         },
