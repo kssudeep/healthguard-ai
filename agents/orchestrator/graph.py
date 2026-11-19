@@ -16,18 +16,16 @@ import uuid
 import logging
 from typing import Literal
 
-from langchain_core.messages import SystemMessage, HumanMessage
 from langgraph.graph import StateGraph, END
 from langgraph.checkpoint.memory import MemorySaver
 
 from core.state.clinical_state import (
     ClinicalState,
-    WorkflowStatus,
 )
 from agents.vision_agent.agent import run_vision_agent
 from agents.nlp_agent.agent import run_nlp_agent
 from agents.rag_agent.agent import run_rag_agent
-from agents.critic_agent.agent import run_critic_agent
+from agents.critic_agent.agent import MAX_REFLECTIONS, run_critic_agent
 from agents.orchestrator.synthesizer import run_synthesizer
 from monitoring.mlflow_tracking.tracker import MLflowTracker
 from config.settings import settings
@@ -35,8 +33,12 @@ from config.settings import settings
 logger = logging.getLogger(__name__)
 
 # ── Constants ────────────────────────────────────────────────────────────────
-MAX_REFLECTION_LOOPS = 3
+MAX_REFLECTION_LOOPS = MAX_REFLECTIONS  # single source of truth: the critic agent
 CONFIDENCE_THRESHOLD = 0.65
+# Hard backstop on graph steps. A full run is at most 23 steps (7 for the first
+# pass + 5 per reflection × 3 + synthesizer). LangGraph's own default is ~10,000,
+# which lets a routing bug spin until the container runs out of memory.
+RECURSION_LIMIT = 40
 
 
 # ── Supervisor node ──────────────────────────────────────────────────────────
@@ -153,11 +155,12 @@ def route_after_critic(state: ClinicalState) -> Literal[
         logger.info("[Supervisor] Quality gate passed → Synthesizer")
         return "synthesizer"
 
-    # Reflection loop re-enabled — count now stored in top-level state
+    # The critic increments reflection_count when it requests a reflection, so
+    # here it already includes the pass about to run (1..MAX_REFLECTION_LOOPS).
     reflection_count = state.get("reflection_count", 0)
 
-    if reflection_count >= MAX_REFLECTION_LOOPS:
-        logger.warning(f"[Supervisor] Max reflections ({MAX_REFLECTION_LOOPS}) reached → forcing synthesis")
+    if reflection_count > MAX_REFLECTION_LOOPS:  # safety net; the critic should stop first
+        logger.warning(f"[Supervisor] Max reflections ({MAX_REFLECTION_LOOPS}) exceeded → forcing synthesis")
         return "synthesizer"
 
     # Determine weakest agent to re-run
@@ -165,13 +168,13 @@ def route_after_critic(state: ClinicalState) -> Literal[
     rag_docs = len(state["rag_findings"].retrieved_docs) if state.get("rag_findings") else 0
 
     if vision_conf < 0.5:
-        logger.info(f"[Supervisor] Reflecting → Vision Agent (pass {reflection_count + 1}/{MAX_REFLECTION_LOOPS})")
+        logger.info(f"[Supervisor] Reflecting → Vision Agent (pass {reflection_count}/{MAX_REFLECTION_LOOPS})")
         return "vision_agent"
     elif rag_docs < 2:
-        logger.info(f"[Supervisor] Reflecting → RAG Agent (pass {reflection_count + 1}/{MAX_REFLECTION_LOOPS})")
+        logger.info(f"[Supervisor] Reflecting → RAG Agent (pass {reflection_count}/{MAX_REFLECTION_LOOPS})")
         return "rag_agent"
     else:
-        logger.info(f"[Supervisor] Reflecting → NLP Agent (pass {reflection_count + 1}/{MAX_REFLECTION_LOOPS})")
+        logger.info(f"[Supervisor] Reflecting → NLP Agent (pass {reflection_count}/{MAX_REFLECTION_LOOPS})")
         return "nlp_agent"
 
 
@@ -287,7 +290,7 @@ def run_pipeline(
     }
 
     graph = build_graph(redis_url=settings.REDIS_URL)
-    config = {"configurable": {"thread_id": session_id}}
+    config = {"configurable": {"thread_id": session_id}, "recursion_limit": RECURSION_LIMIT}
 
     logger.info(f"[Pipeline] Starting session {session_id}")
     final_state = graph.invoke(initial_state, config=config)

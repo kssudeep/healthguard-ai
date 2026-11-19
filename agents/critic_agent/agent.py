@@ -12,7 +12,6 @@ Critic Agent for HealthGuard AI.
 from __future__ import annotations
 import time
 import logging
-from dataclasses import asdict
 
 from langchain_groq import ChatGroq
 from langchain_core.messages import HumanMessage
@@ -31,6 +30,7 @@ logger = logging.getLogger(__name__)
 
 CONFIDENCE_THRESHOLD = 0.65
 MAX_REFLECTIONS = 3
+CRITIC_MODEL = "qwen/qwen3.8-27b"
 
 # ── Hallucination checks ──────────────────────────────────────────────────────
 
@@ -124,7 +124,7 @@ def llm_hallucination_check(
     """
     try:
         llm = ChatGroq(
-            model="qwen/qwen3.8-27b",
+            model=CRITIC_MODEL,
             groq_api_key=settings.GROQ_API_KEY,
             temperature=0.1,
             max_tokens=400,
@@ -234,6 +234,10 @@ def run_critic_agent(state: ClinicalState) -> ClinicalState:
         and len([f for f in all_flags if "contradiction" in f.lower()]) == 0
     )
     reflection_needed = not quality_passed and reflection_count < MAX_REFLECTIONS
+    # Count the reflection being requested now, so the next pass sees progress.
+    # Without this the count stayed at 0 and the graph looped forever.
+    if reflection_needed:
+        reflection_count += 1
 
     evaluation = CriticEvaluation(
         overall_confidence=overall,
@@ -242,7 +246,8 @@ def run_critic_agent(state: ClinicalState) -> ClinicalState:
         missing_evidence_flags=rag_flags,
         reflection_needed=reflection_needed,
         reflection_count=reflection_count,
-        quality_gate_passed=quality_passed or reflection_count >= MAX_REFLECTIONS,
+        # Passed on quality, or forced through once the reflection budget is spent
+        quality_gate_passed=quality_passed or not reflection_needed,
         critique_text=critique,
     )
 
@@ -259,7 +264,12 @@ def run_critic_agent(state: ClinicalState) -> ClinicalState:
         "critic_eval_ms": elapsed,
     })
 
-    status_msg = "✅ Quality gate PASSED" if quality_passed else f"🔄 Reflection needed (pass {reflection_count}/{MAX_REFLECTIONS})"
+    if quality_passed:
+        status_msg = "✅ Quality gate PASSED"
+    elif reflection_needed:
+        status_msg = f"🔄 Reflection needed (pass {reflection_count}/{MAX_REFLECTIONS})"
+    else:
+        status_msg = f"⚠️ Reflection budget spent ({MAX_REFLECTIONS}/{MAX_REFLECTIONS}) — synthesizing at low confidence"
     logger.info(
         f"[CriticAgent] confidence={overall:.2f}, {status_msg} in {elapsed:.0f}ms"
     )

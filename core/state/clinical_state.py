@@ -7,9 +7,8 @@ Each agent reads from and writes to this typed state.
 """
 
 from __future__ import annotations
-from typing import Annotated, Any, TypedDict, Literal, Optional
+from typing import Any, TypedDict, Literal, Optional
 from dataclasses import dataclass, field
-import operator
 
 
 # ── Enums & Literals ────────────────────────────────────────────────────────
@@ -141,8 +140,13 @@ class ClinicalState(TypedDict):
     """
     The complete shared state passed between all LangGraph nodes.
 
-    LangGraph uses TypedDict with Annotated reducers.
-    operator.add merges lists across parallel branches.
+    Every node returns the full state ({**state, ...}) and the graph runs
+    sequentially, so all keys — including the lists — are last-write-wins.
+    Do NOT add `Annotated[list, operator.add]` reducers here: a reducer appends
+    whatever a node returns, and because nodes return the whole list, the list
+    doubles on every step (this exhausted memory during reflection loops).
+    If parallel branches are ever added, have those nodes return only the new
+    items for a reducer field instead of the full state.
     """
 
     # ── Inputs ────────────────────────────────────────────────────────
@@ -156,7 +160,7 @@ class ClinicalState(TypedDict):
     status: WorkflowStatus
     current_agent: AgentName
     next_agent: AgentName
-    error_log: Annotated[list[str], operator.add]   # accumulated errors
+    error_log: list[str]                             # accumulated errors
     iteration_count: int                             # circuit breaker
 
     # ── Agent Outputs ─────────────────────────────────────────────────
@@ -168,7 +172,7 @@ class ClinicalState(TypedDict):
     final_report: Optional[ClinicalReport]
 
     # ── Message history (for LLM context) ────────────────────────────
-    messages: Annotated[list[dict], operator.add]
+    messages: list[dict]
 
     # ── Metadata ──────────────────────────────────────────────────────
     pipeline_start_time: float
