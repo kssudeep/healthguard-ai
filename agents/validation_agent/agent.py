@@ -28,7 +28,7 @@ def validate_image(image: Image.Image) -> tuple:
             np.mean(np.abs(r.astype(int) - g.astype(int))) +
             np.mean(np.abs(g.astype(int) - b.astype(int)))
         )
-        if color_variance > 40:
+        if color_variance > 25:
             return False, (
                 f"Image appears to be a color photograph "
                 f"(color variance: {color_variance:.1f}). "
@@ -52,6 +52,21 @@ def validate_image(image: Image.Image) -> tuple:
             "Image appears too bright to be a chest X-ray. "
             "Please upload a proper chest radiograph."
         )
+
+    # Check 4: Combined check — high intensity + moderate color = likely a photo
+    gray = np.array(image.convert("L"))
+    mean_intensity = float(np.mean(gray))
+    if image.mode == "RGB":
+        rgb = np.array(image)
+        r, g, b = rgb[:,:,0], rgb[:,:,1], rgb[:,:,2]
+        color_var = float(np.mean(np.abs(r.astype(int) - g.astype(int))) +
+                         np.mean(np.abs(g.astype(int) - b.astype(int))))
+        if mean_intensity > 140 and color_var > 15:
+            return False, (
+                f"Image appears to be a regular photograph "
+                f"(brightness: {mean_intensity:.0f}, color variance: {color_var:.1f}). "
+                f"Please upload a chest X-ray image."
+            )
 
     return True, "Image validation passed"
 
