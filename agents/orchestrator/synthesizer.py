@@ -1,5 +1,8 @@
 from __future__ import annotations
-import time, uuid, logging, json
+import time
+import uuid
+import logging
+import json
 from datetime import datetime
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_core.messages import SystemMessage, HumanMessage
@@ -9,6 +12,8 @@ from monitoring.mlflow_tracking.tracker import MLflowTracker
 from config.settings import settings
 
 logger = logging.getLogger(__name__)
+
+SYNTHESIZER_MODEL = "gemini-3.6-flash"
 
 class ClinicalReportSchema(BaseModel):
     patient_summary: str = Field(description="2-3 sentence patient overview")
@@ -84,7 +89,7 @@ def run_synthesizer(state: ClinicalState) -> ClinicalState:
 
     try:
         llm = ChatGoogleGenerativeAI(
-            model="gemini-3.6-flash",
+            model=SYNTHESIZER_MODEL,
             google_api_key=settings.GOOGLE_API_KEY,
             temperature=0.15,
             max_output_tokens=1500,
@@ -137,7 +142,7 @@ def run_synthesizer(state: ClinicalState) -> ClinicalState:
             confidence_score=critic.overall_confidence if critic else 0.6,
             report_id=str(uuid.uuid4())[:8].upper(),
             generated_at=datetime.utcnow().isoformat() + "Z",
-            llm_model="gemini-3.6-flash",
+            llm_model=SYNTHESIZER_MODEL,
             total_pipeline_time_ms=(time.time() - state.get("pipeline_start_time", time.time())) * 1000,
         )
 

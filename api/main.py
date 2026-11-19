@@ -14,23 +14,23 @@ from __future__ import annotations
 import uuid
 import time
 import logging
-import os
 import shutil
+import threading
 from pathlib import Path
 from typing import Optional
 
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Depends, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, FileResponse
+from fastapi.responses import FileResponse
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from prometheus_fastapi_instrumentator import Instrumentator
 
-from api.schemas.request_schemas import AnalysisRequest, AnalysisResponse, ReportStatus
-from api.middleware.auth import verify_token
-from api.middleware.rate_limiter import RateLimiter
+from api.schemas.request_schemas import AnalysisResponse
+from agents.critic_agent.agent import CRITIC_MODEL
 from agents.orchestrator.graph import run_pipeline
+from agents.orchestrator.synthesizer import SYNTHESIZER_MODEL
 from agents.validation_agent.agent import run_validation_agent
-from PIL import Image as PILImage
+from agents.vision_agent.agent import load_image
 from config.settings import settings
 
 logger = logging.getLogger(__name__)
@@ -69,14 +69,15 @@ security = HTTPBearer(auto_error=False)
 
 @app.get("/health", tags=["System"])
 async def health_check():
+    finetuned = Path(settings.VISION_MODEL_WEIGHTS_PATH).exists()
     return {
         "status": "healthy",
         "version": "1.0.0",
         "models": {
-            "vision": "densenet121-chestxray14-v2",
+            "vision": "densenet121-chestxray14" if finetuned else "densenet121-imagenet (demo mode, not fine-tuned)",
             "nlp": "biobert-ner",
             "rag": "faiss-hybrid",
-            "llm": "gemini-2.0-flash + groq-llama-3.3-70b",
+            "llm": f"{SYNTHESIZER_MODEL} (synthesizer) + {CRITIC_MODEL} (critic)",
         },
     }
 
@@ -109,31 +110,42 @@ async def analyse(
 ):
     # Validate file type
     allowed_types = {".jpg", ".jpeg", ".png", ".dcm"}
-    suffix = Path(image.filename).suffix.lower()
+    original_name = image.filename or ""
+    suffix = Path(original_name).suffix.lower()
     if suffix not in allowed_types:
         raise HTTPException(
             status_code=400,
             detail=f"Unsupported file type: {suffix}. Allowed: {allowed_types}",
         )
 
-    # Save uploaded file
+    # Save under a server-generated name. The client-supplied filename is never
+    # used in the path — it can contain "../" and escape UPLOAD_DIR.
     job_id = str(uuid.uuid4())[:8]
     upload_dir = Path(settings.UPLOAD_DIR) / job_id
     upload_dir.mkdir(parents=True, exist_ok=True)
-    image_path = str(upload_dir / image.filename)
+    image_path = str(upload_dir / f"xray{suffix}")
 
     with open(image_path, "wb") as f:
         shutil.copyfileobj(image.file, f)
 
-    # Run input validation before starting pipeline
-    pil_image = PILImage.open(image_path)
+    # Decode with the vision agent's loader so validation sees exactly what the
+    # model will see: DICOM is supported and RGBA/palette PNGs become RGB.
+    try:
+        pil_image, _ = load_image(image_path)
+    except Exception as e:
+        shutil.rmtree(upload_dir, ignore_errors=True)
+        logger.warning(f"[API] Could not decode upload {original_name!r}: {e}")
+        raise HTTPException(
+            status_code=400,
+            detail=f"Could not read the uploaded file as a {suffix} image. Please upload a valid chest X-ray.",
+        ) from None
+
     is_valid, validation_msg = run_validation_agent(pil_image, symptoms)
     if not is_valid:
-        import shutil as _shutil
-        _shutil.rmtree(upload_dir, ignore_errors=True)
+        shutil.rmtree(upload_dir, ignore_errors=True)
         raise HTTPException(status_code=400, detail=validation_msg)
 
-    logger.info(f"[API] Job {job_id} created for {image.filename}")
+    logger.info(f"[API] Job {job_id} created for {original_name!r}")
 
     # Store job status
     _job_store[job_id] = {
@@ -161,22 +173,35 @@ async def analyse(
     )
 
 
-async def _run_pipeline_task(
+# One pipeline at a time: each run holds ~2 GB of models plus activations, and
+# concurrent cold starts would each load their own copy.
+_pipeline_lock = threading.Lock()
+
+
+def _run_pipeline_task(
     job_id: str,
     image_path: str,
     symptoms: str,
     patient_age: Optional[int],
     patient_sex: str,
 ):
-    """Background task: runs the full LangGraph pipeline."""
-    _job_store[job_id]["status"] = "processing"
+    """
+    Background task: runs the full LangGraph pipeline.
+
+    Deliberately a plain `def`, not `async def`: Starlette runs sync background
+    tasks in a worker thread. As a coroutine, the blocking pipeline froze the
+    event loop for the whole run, so /health, /metrics and result polling all
+    hung until it finished.
+    """
     try:
-        result = run_pipeline(
-            image_path=image_path,
-            symptom_text=symptoms,
-            patient_age=patient_age,
-            patient_sex=patient_sex,
-        )
+        with _pipeline_lock:
+            _job_store[job_id]["status"] = "processing"
+            result = run_pipeline(
+                image_path=image_path,
+                symptom_text=symptoms,
+                patient_age=patient_age,
+                patient_sex=patient_sex,
+            )
         _job_store[job_id].update({
             "status": "complete",
             "result": result,
