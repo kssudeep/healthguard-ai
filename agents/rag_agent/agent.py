@@ -13,13 +13,9 @@ from __future__ import annotations
 import time
 import logging
 import json
-import os
 from pathlib import Path
-from dataclasses import asdict
 
-import numpy as np
 from langchain_community.vectorstores import FAISS
-from langchain_community.retrievers import BM25Retriever
 from langchain_community.retrievers import BM25Retriever
 from langchain_core.documents import Document
 from langchain_huggingface import HuggingFaceEmbeddings

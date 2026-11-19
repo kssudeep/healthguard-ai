@@ -10,7 +10,6 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 import torch
 from PIL import Image
-import io
 
 # ── Vision Agent Tests ────────────────────────────────────────────────────────
 
@@ -49,7 +48,8 @@ class TestVisionAgent:
 
         # Create test image file
         img = Image.fromarray(np.random.randint(0, 255, (224, 224, 3), dtype=np.uint8))
-        import tempfile, os
+        import tempfile
+        import os
         with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as f:
             img.save(f.name)
             image_path = f.name

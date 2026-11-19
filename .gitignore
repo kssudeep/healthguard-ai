@@ -9,4 +9,4 @@ __pycache__/
 ml/rag/indexes/
 ml/vision/weights/
 *.pth
-.github/workflows/
+.env.save

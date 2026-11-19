@@ -13,8 +13,6 @@ Streamlit dashboard for HealthGuard AI.
 import streamlit as st
 import requests
 import time
-import json
-from pathlib import Path
 from PIL import Image
 import io
 

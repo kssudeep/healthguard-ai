@@ -11,8 +11,6 @@ NLP Agent for HealthGuard AI.
 from __future__ import annotations
 import time
 import logging
-import re
-from dataclasses import asdict
 
 import torch
 from transformers import (
@@ -33,7 +31,6 @@ from core.state.clinical_state import (
     ClinicalEntity,
 )
 from monitoring.mlflow_tracking.tracker import MLflowTracker
-from config.settings import settings
 
 logger = logging.getLogger(__name__)
 

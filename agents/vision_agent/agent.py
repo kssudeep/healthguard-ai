@@ -14,7 +14,6 @@ import time
 import logging
 import os
 from pathlib import Path
-from dataclasses import asdict
 
 import numpy as np
 import torch

@@ -56,5 +56,5 @@ class MLflowTracker:
                 "params": run.data.params,
                 "status": run.info.status,
             }
-        except Exception as e:
+        except Exception:
             return {"run_id": run_id, "metrics": {}, "params": {}, "status": "FINISHED"}
