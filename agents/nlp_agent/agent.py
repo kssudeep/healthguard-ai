@@ -2,13 +2,15 @@
 agents/nlp_agent/agent.py
 
 NLP Agent for HealthGuard AI.
-- BioBERT fine-tuned for clinical NER (symptom, medication, body part extraction)
-- SpaCy (en_core_sci_lg) for dependency parsing + negation detection
+- Symptom extraction = curated chest-focused symptom lexicon (whole-word, with
+  synonyms) + biomedical NER model for anything the lexicon doesn't cover
+- Clause-scoped negation detection (NegEx-style: "denies X", "no X", "X was denied")
 - Rule-based severity scorer
-- Urgency flag for critical symptoms
+- Urgency flag for critical symptoms (only when they are not negated)
 """
 
 from __future__ import annotations
+import re
 import time
 import logging
 
@@ -19,12 +21,6 @@ from transformers import (
     pipeline,
 )
 
-try:
-    import spacy
-    SPACY_AVAILABLE = True
-except ImportError:
-    SPACY_AVAILABLE = False
-
 from core.state.clinical_state import (
     ClinicalState,
     NLPFindings,
@@ -34,17 +30,76 @@ from monitoring.mlflow_tracking.tracker import MLflowTracker
 
 logger = logging.getLogger(__name__)
 
-# ── BioBERT NER model ─────────────────────────────────────────────────────────
-# dmis-lab/biobert-base-cased-v1.2 fine-tuned on i2b2 2010 NER
+# ── Biomedical NER model ──────────────────────────────────────────────────────
+# DistilBERT trained on MACCROBAT case reports (107 entity types, e.g.
+# Sign_symptom, Disease_disorder, Medication, Biological_structure).
 BIOBERT_NER_MODEL = "d4data/biomedical-ner-all"
 
 # ── Critical symptom keywords (trigger urgency flag) ─────────────────────────
 CRITICAL_SYMPTOMS = {
     "chest pain", "shortness of breath", "difficulty breathing",
     "haemoptysis", "hemoptysis", "coughing blood", "respiratory failure",
-    "cyanosis", "hypoxia", "cardiac arrest", "loss of consciousness",
+    "cyanosis", "hypoxia", "cardiac arrest", "loss of consciousness", "syncope",
     "severe pain", "crushing pain",
 }
+
+# ── Symptom lexicon ───────────────────────────────────────────────────────────
+# canonical name → phrases that mean it. The NER model alone misses common
+# complaints (hemoptysis, fatigue, leg swelling) and splits others ("chest pain"
+# → "chest" + "pain"), so the lexicon is the primary source for these.
+# Canonical names match the critic's PATHOLOGY_SYMPTOM_MAP vocabulary.
+SYMPTOM_LEXICON: dict[str, list[str]] = {
+    # respiratory
+    "cough": ["cough", "coughing"],
+    "productive cough": ["productive cough", "wet cough", "cough with sputum", "cough with phlegm"],
+    "dry cough": ["dry cough", "nonproductive cough", "non-productive cough"],
+    "hemoptysis": ["hemoptysis", "haemoptysis", "coughing blood", "coughing up blood", "blood in sputum"],
+    "shortness of breath": ["shortness of breath", "short of breath", "breathlessness",
+                            "difficulty breathing", "trouble breathing", "breathing difficulty"],
+    "dyspnea": ["dyspnea", "dyspnoea", "dyspneic", "exertional dyspnea", "dyspnea on exertion"],
+    "orthopnea": ["orthopnea", "orthopnoea"],
+    "wheezing": ["wheezing", "wheeze", "wheezes"],
+    "chest tightness": ["chest tightness", "tight chest", "chest pressure"],
+    "sputum": ["sputum", "phlegm"],
+    "stridor": ["stridor"],
+    "cyanosis": ["cyanosis", "cyanotic", "blue lips"],
+    "hypoxia": ["hypoxia", "hypoxemia", "hypoxaemia", "low oxygen", "desaturation"],
+    "tachypnea": ["tachypnea", "tachypnoea", "rapid breathing"],
+    # cardiovascular
+    "chest pain": ["chest pain", "chest discomfort", "pleuritic chest pain", "pleuritic pain"],
+    "palpitations": ["palpitations", "palpitation", "racing heart"],
+    "syncope": ["syncope", "fainting", "fainted", "passed out", "loss of consciousness"],
+    "edema": ["edema", "oedema", "leg swelling", "ankle swelling", "swollen legs", "swollen ankles",
+              "peripheral edema", "pedal edema"],
+    "diaphoresis": ["diaphoresis", "sweating", "sweaty"],
+    # systemic
+    "fever": ["fever", "fevers", "febrile", "pyrexia", "high temperature"],
+    "chills": ["chills", "rigors", "shivering"],
+    "night sweats": ["night sweats", "night sweat"],
+    "fatigue": ["fatigue", "tiredness", "tired", "lethargy", "lethargic", "exhaustion"],
+    "malaise": ["malaise"],
+    "weight loss": ["weight loss", "losing weight", "lost weight"],
+    "loss of appetite": ["loss of appetite", "poor appetite", "anorexia"],
+    "myalgia": ["myalgia", "body aches", "muscle aches", "muscle pain"],
+    "headache": ["headache", "headaches"],
+    "dizziness": ["dizziness", "dizzy", "lightheaded", "light-headed", "lightheadedness"],
+    "confusion": ["confusion", "confused", "altered mental status"],
+    "nausea": ["nausea", "nauseous"],
+    "vomiting": ["vomiting", "vomited", "emesis"],
+    "sore throat": ["sore throat"],
+    "abdominal pain": ["abdominal pain", "stomach pain"],
+    "back pain": ["back pain"],
+}
+_VARIANT_TO_CANONICAL = {v.lower(): canon for canon, variants in SYMPTOM_LEXICON.items() for v in variants}
+# Longest phrases first so "productive cough" wins over "cough" at the same position.
+_SYMPTOM_RE = re.compile(
+    r"\b(" + "|".join(re.escape(v) for v in sorted(_VARIANT_TO_CANONICAL, key=len, reverse=True)) + r")\b",
+    re.IGNORECASE,
+)
+_CRITICAL_RE = re.compile(
+    r"\b(" + "|".join(re.escape(c) for c in sorted(CRITICAL_SYMPTOMS, key=len, reverse=True)) + r")\b",
+    re.IGNORECASE,
+)
 
 # ── Severity keyword weights ───────────────────────────────────────────────────
 SEVERITY_MODIFIERS = {
@@ -54,19 +109,36 @@ SEVERITY_MODIFIERS = {
 }
 
 # ── NER label mapping (model-specific) ────────────────────────────────────────
+ENTITY_LABELS = {"SYMPTOM", "MEDICATION", "BODY_PART", "DIAGNOSIS", "PROCEDURE"}
+
+# d4data/biomedical-ner-all emits MACCROBAT entity types. The previous mapping
+# expected "B-SYMPTOM"-style labels from a different model, so every entity was
+# dropped and the agent reported 0 symptoms for any input.
 LABEL_REMAP = {
-    "B-SYMPTOM": "SYMPTOM", "I-SYMPTOM": "SYMPTOM",
-    "B-MEDICATION": "MEDICATION", "I-MEDICATION": "MEDICATION",
-    "B-BODY_PART": "BODY_PART", "I-BODY_PART": "BODY_PART",
-    "B-DIAGNOSIS": "DIAGNOSIS", "I-DIAGNOSIS": "DIAGNOSIS",
-    "B-PROCEDURE": "PROCEDURE", "I-PROCEDURE": "PROCEDURE",
+    "Sign_symptom": "SYMPTOM",
+    "Disease_disorder": "DIAGNOSIS",
+    "Medication": "MEDICATION",
+    "Biological_structure": "BODY_PART",
+    "Diagnostic_procedure": "PROCEDURE",
+    "Therapeutic_procedure": "PROCEDURE",
 }
+
+
+def map_ner_label(raw_label: str) -> str | None:
+    """Maps a NER model label to one of ENTITY_LABELS, or None to ignore it.
+
+    Accepts aggregated labels ("Sign_symptom"), BIO-tagged ones ("B-Sign_symptom")
+    and models that already emit our own names ("B-SYMPTOM").
+    """
+    label = raw_label[2:] if raw_label[:2] in ("B-", "I-") else raw_label
+    if label in LABEL_REMAP:
+        return LABEL_REMAP[label]
+    return label.upper() if label.upper() in ENTITY_LABELS else None
 
 
 # ── Singleton NER pipeline ────────────────────────────────────────────────────
 
 _ner_pipeline = None
-_nlp_model = None   # SpaCy model
 
 
 def get_ner_pipeline():
@@ -86,43 +158,56 @@ def get_ner_pipeline():
     return _ner_pipeline
 
 
-def get_spacy_model():
-    global _nlp_model
-    if _nlp_model is None and SPACY_AVAILABLE:
-        try:
-            _nlp_model = spacy.load("en_core_sci_lg")
-            logger.info("[NLPAgent] SpaCy en_core_sci_lg loaded")
-        except OSError:
-            # Fallback to base English model
-            _nlp_model = spacy.load("en_core_web_sm")
-            logger.warning("[NLPAgent] en_core_sci_lg not found, using en_core_web_sm")
-    return _nlp_model
-
-
 # ── Negation detection ─────────────────────────────────────────────────────────
 
-NEGATION_TRIGGERS = {
-    "no", "not", "without", "denies", "absent", "absence of",
-    "no evidence of", "rules out", "negative for", "free of",
+# NegEx-style: a trigger negates findings after it (pre) or before it (post),
+# but only within the same clause and a few words. Matching is on whole words —
+# the old substring check treated "noted", "unknown" and "abnormal" as "no".
+NEGATION_TRIGGERS = {  # pre-entity
+    "no", "not", "without", "denies", "denied", "denying", "never", "nor",
+    "absence of", "no evidence of", "no signs of", "no history of",
+    "rules out", "ruled out", "negative for", "free of",
 }
+POST_NEGATION_TRIGGERS = {"absent", "denied", "ruled out", "not present", "negative", "resolved"}
+
+_PRE_NEG_RE = re.compile(
+    r"\b(" + "|".join(re.escape(t) for t in sorted(NEGATION_TRIGGERS, key=len, reverse=True)) + r")\b",
+    re.IGNORECASE,
+)
+_POST_NEG_RE = re.compile(
+    r"^\W*(?:\w+\W+){0,2}?(?:is\s+|was\s+|were\s+|are\s+)?("
+    + "|".join(re.escape(t) for t in sorted(POST_NEGATION_TRIGGERS, key=len, reverse=True))
+    + r")\b",
+    re.IGNORECASE,
+)
+# Negation stops at sentence punctuation and at words that start a new
+# affirmative statement ("No fever, but reports cough").
+_CLAUSE_BREAK_RE = re.compile(
+    r"[.;:!?\n]|\b(?:but|however|although|though|except|yet|reports|reported|complains|"
+    r"complaining|presents|presenting|endorses|admits|has|with)\b",
+    re.IGNORECASE,
+)
+NEGATION_MAX_WORDS = 8  # max words between a pre-trigger and the entity
+
+
+def is_negated(text: str, start: int, end: int) -> bool:
+    """True if the span text[start:end] is negated within its own clause."""
+    breaks_before = [m.end() for m in _CLAUSE_BREAK_RE.finditer(text, 0, start)]
+    clause_start = breaks_before[-1] if breaks_before else 0
+    next_break = _CLAUSE_BREAK_RE.search(text, end)
+    clause_end = next_break.start() if next_break else len(text)
+
+    for trig in _PRE_NEG_RE.finditer(text, clause_start, start):
+        words_between = len(re.findall(r"\w+", text[trig.end():start]))
+        if words_between <= NEGATION_MAX_WORDS:
+            return True
+    return bool(_POST_NEG_RE.match(text[end:clause_end]))
 
 
 def detect_negation(text: str, entity_text: str) -> bool:
-    """
-    Simple window-based negation detection.
-    Checks if a negation trigger appears within 5 tokens before the entity.
-    """
-    text_lower = text.lower()
-    entity_lower = entity_text.lower()
-    entity_pos = text_lower.find(entity_lower)
-    if entity_pos == -1:
-        return False
-    # Look in the 60 characters before the entity
-    window = text_lower[max(0, entity_pos - 60): entity_pos]
-    for trigger in NEGATION_TRIGGERS:
-        if trigger in window:
-            return True
-    return False
+    """Negation check by entity text (first whole-word occurrence)."""
+    m = re.search(r"\b" + re.escape(entity_text) + r"\b", text, re.IGNORECASE)
+    return bool(m) and is_negated(text, m.start(), m.end())
 
 
 # ── Severity scoring ──────────────────────────────────────────────────────────
@@ -151,62 +236,65 @@ def compute_severity_score(text: str, symptoms: list[str]) -> float:
 
 
 def check_urgency(symptoms: list[str], text: str) -> bool:
-    """Flags urgent cases requiring immediate attention."""
-    text_lower = text.lower()
-    symptom_set = {s.lower() for s in symptoms}
-    for critical in CRITICAL_SYMPTOMS:
-        if critical in text_lower or critical in symptom_set:
-            return True
-    return False
+    """Flags urgent cases requiring immediate attention.
+
+    `symptoms` must be the non-negated symptoms. Critical phrases in the raw text
+    count only if they aren't negated ("denies chest pain" is not urgent).
+    """
+    if {s.lower() for s in symptoms} & CRITICAL_SYMPTOMS:
+        return True
+    return any(not is_negated(text, m.start(), m.end()) for m in _CRITICAL_RE.finditer(text))
 
 
 # ── Main NER extraction ───────────────────────────────────────────────────────
 
+def extract_lexicon_symptoms(text: str) -> list[ClinicalEntity]:
+    """Finds lexicon symptoms (whole-word, case-insensitive), named by canonical form."""
+    return [
+        ClinicalEntity(
+            text=_VARIANT_TO_CANONICAL[m.group(0).lower()],
+            label="SYMPTOM",
+            start=m.start(),
+            end=m.end(),
+            confidence=1.0,
+            negated=is_negated(text, m.start(), m.end()),
+        )
+        for m in _SYMPTOM_RE.finditer(text)
+    ]
+
+
 def extract_entities(text: str) -> list[ClinicalEntity]:
     """
-    Runs BioBERT NER on text.
-    Returns a list of ClinicalEntity objects.
+    Lexicon symptoms first, then the NER model for everything else.
+    An NER symptom overlapping a lexicon match is dropped — the lexicon span is
+    the complete phrase ("chest pain" rather than the model's "pain").
+    Returns ClinicalEntity objects sorted by position.
     """
-    ner = get_ner_pipeline()
-    raw_entities = ner(text)
-    entities = []
-    for ent in raw_entities:
-        label = LABEL_REMAP.get(ent["entity_group"], ent["entity_group"])
-        if label not in {"SYMPTOM", "MEDICATION", "BODY_PART", "DIAGNOSIS", "PROCEDURE"}:
+    entities = extract_lexicon_symptoms(text)
+    lexicon_spans = [(e.start, e.end) for e in entities]
+
+    for ent in get_ner_pipeline()(text):
+        label = map_ner_label(ent["entity_group"])
+        if label is None:
             continue
-        negated = detect_negation(text, ent["word"])
+        start, end = int(ent["start"]), int(ent["end"])
+        if label == "SYMPTOM" and any(start < le and end > ls for ls, le in lexicon_spans):
+            continue
+        word = text[start:end].strip() or ent["word"].strip()
         entities.append(ClinicalEntity(
-            text=ent["word"],
+            text=word.lower() if label == "SYMPTOM" else word,
             label=label,
-            start=ent["start"],
-            end=ent["end"],
+            start=start,
+            end=end,
             confidence=float(ent["score"]),
-            negated=negated,
+            negated=is_negated(text, start, end),
         ))
-    return entities
+    return sorted(entities, key=lambda e: e.start)
 
 
-def run_spacy_enhancement(text: str, entities: list[ClinicalEntity]) -> list[ClinicalEntity]:
-    """
-    Use SpaCy dependency parsing to improve negation detection
-    and resolve co-references (basic).
-    """
-    nlp = get_spacy_model()
-    if not nlp:
-        return entities
-    doc = nlp(text)
-    # Build token-level negation map from SpaCy
-    negated_spans = set()
-    for token in doc:
-        if token.dep_ == "neg":
-            # The negated word and its subtree
-            for child in token.head.subtree:
-                negated_spans.add(child.idx)
-    # Update entities
-    for entity in entities:
-        if entity.start in negated_spans:
-            entity.negated = True
-    return entities
+# (A spaCy dependency-parse negation pass used to run here. It negated the whole
+# subtree under "not", so "does not smoke but has a cough" lost the cough. The
+# clause-scoped is_negated() above handles these cases; see tests/unit/test_nlp.py.)
 
 
 # ── Main agent function ───────────────────────────────────────────────────────
@@ -223,13 +311,10 @@ def run_nlp_agent(state: ClinicalState) -> ClinicalState:
     logger.info(f"[NLPAgent] Processing text ({len(text)} chars)")
 
     try:
-        # 1. BioBERT NER
+        # 1. Lexicon + NER extraction, each entity with clause-scoped negation
         entities = extract_entities(text)
 
-        # 2. SpaCy negation enhancement
-        entities = run_spacy_enhancement(text, entities)
-
-        # 3. Categorise
+        # 2. Categorise
         symptoms = [e.text for e in entities if e.label == "SYMPTOM" and not e.negated]
         negated_symptoms = [e.text for e in entities if e.label == "SYMPTOM" and e.negated]
         medications = [e.text for e in entities if e.label == "MEDICATION"]
@@ -239,7 +324,7 @@ def run_nlp_agent(state: ClinicalState) -> ClinicalState:
         symptoms = list(dict.fromkeys(symptoms))
         medications = list(dict.fromkeys(medications))
 
-        # 4. Severity + urgency
+        # 3. Severity + urgency
         severity = compute_severity_score(text, symptoms)
         urgency = check_urgency(symptoms, text)
 
@@ -257,7 +342,7 @@ def run_nlp_agent(state: ClinicalState) -> ClinicalState:
             processing_time_ms=elapsed,
         )
 
-        # 5. Log to MLflow
+        # 4. Log to MLflow
         tracker.log_metrics(state["mlflow_run_id"], {
             "nlp_entities_found": len(entities),
             "nlp_symptoms_count": len(symptoms),
