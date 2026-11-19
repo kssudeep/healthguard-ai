@@ -28,7 +28,7 @@ def validate_image(image: Image.Image) -> tuple:
             np.mean(np.abs(r.astype(int) - g.astype(int))) +
             np.mean(np.abs(g.astype(int) - b.astype(int)))
         )
-        if color_variance > 30:
+        if color_variance > 40:
             return False, (
                 f"Image appears to be a color photograph "
                 f"(color variance: {color_variance:.1f}). "

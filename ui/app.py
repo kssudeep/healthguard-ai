@@ -89,32 +89,72 @@ st.divider()
 submit = st.button("🚀 Run Clinical Analysis", type="primary", use_container_width=True)
 
 if submit:
+    # ── Client-side validation ────────────────────────────────────────────
+    validation_errors = []
+
     if not uploaded_file:
-        st.error("Please upload a chest X-ray image")
-    elif not symptoms.strip():
-        st.error("Please describe patient symptoms")
-    else:
-        # Submit to API
-        with st.spinner("Submitting to analysis pipeline..."):
-            try:
-                uploaded_file.seek(0)
-                response = requests.post(
-                    f"{API_BASE}/api/v1/analyse",
-                    files={"image": (uploaded_file.name, uploaded_file, "image/jpeg")},
-                    data={
-                        "symptoms": symptoms,
-                        "patient_age": patient_age,
-                        "patient_sex": patient_sex,
-                    },
-                    timeout=120,
-                )
-                job_data = response.json()
-                job_id = job_data["job_id"]
-                st.session_state["job_id"] = job_id
-                st.success(f"✅ Job submitted: **{job_id}**")
-            except Exception as e:
-                st.error(f"API error: {e}")
+        validation_errors.append("❌ Please upload a chest X-ray image.")
+
+    if not symptoms.strip():
+        validation_errors.append("❌ Please describe the patient symptoms (e.g. cough, fever, chest pain).")
+    elif len(symptoms.strip()) < 10:
+        validation_errors.append("❌ Symptom description is too short. Please provide more detail.")
+    elif len(symptoms.strip().split()) < 3:
+        validation_errors.append("❌ Please describe symptoms in at least 3 words (e.g. 'chest pain and cough').")
+
+    if patient_age <= 0:
+        validation_errors.append("❌ Please enter a valid patient age (must be greater than 0).")
+    elif patient_age > 120:
+        validation_errors.append("❌ Please enter a realistic patient age (0–120 years).")
+
+    if patient_sex == "unknown":
+        validation_errors.append("❌ Please select the patient sex (M or F).")
+
+    if validation_errors:
+        for err in validation_errors:
+            st.error(err)
+        st.stop()
+
+    # ── Submit to API ─────────────────────────────────────────────────────
+    with st.spinner("Submitting to analysis pipeline..."):
+        try:
+            uploaded_file.seek(0)
+            response = requests.post(
+                f"{API_BASE}/api/v1/analyse",
+                files={"image": (uploaded_file.name, uploaded_file, "image/jpeg")},
+                data={
+                    "symptoms": symptoms,
+                    "patient_age": patient_age,
+                    "patient_sex": patient_sex,
+                },
+                timeout=120,
+            )
+
+            # Handle validation errors from API (400)
+            if response.status_code == 400:
+                error_detail = response.json().get("detail", "Invalid input.")
+                st.error(f"❌ Input rejected: {error_detail}")
+                st.info("💡 Please upload a valid chest X-ray image (grayscale radiograph, not a photo or selfie).")
                 st.stop()
+
+            # Handle other API errors
+            if response.status_code != 200:
+                st.error(f"❌ API error (status {response.status_code}): {response.text}")
+                st.stop()
+
+            job_data = response.json()
+            if "job_id" not in job_data:
+                st.error(f"❌ Unexpected API response: {job_data}")
+                st.stop()
+
+            job_id = job_data["job_id"]
+            st.session_state["job_id"] = job_id
+            st.success(f"✅ Job submitted: **{job_id}**")
+
+        except Exception as e:
+            st.error(f"❌ Connection error: {e}")
+            st.info("💡 Make sure the API is running at http://localhost:8000")
+            st.stop()
 
         # Poll for results with progress
         st.subheader("🔄 Pipeline Progress")
