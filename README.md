@@ -156,5 +156,27 @@ python ml/vision/train.py --epochs 30 --batch_size 32 --model densenet121
 python ml/nlp/finetune_ner.py --model biobert --dataset i2b2
 ```
 
+## Evaluating the vision model
+
+Without fine-tuned weights the vision agent uses TorchXRayVision's pretrained
+chest X-ray DenseNet-121 (`densenet121-res224-all`). Those weights are for
+research/demo use only — they were trained on datasets whose licences restrict
+commercial use.
+
+Measure it on a labelled set it was **not** trained on, e.g. the NLM Montgomery
+County TB set (138 images). Keep the data outside this repo: its terms ask that
+it not be shared outside your research group.
+
+```bash
+python scripts/download_montgomery.py --out ~/Documents/healthguard_data/montgomery
+docker compose run --rm --no-deps -v ~/Documents/healthguard_data:/data:ro \
+  -v ~/Documents/healthguard_data/eval:/eval api \
+  python scripts/evaluate_vision.py --labels /data/montgomery/labels.csv --out /eval/montgomery
+```
+
+The report gives AUC-ROC with a bootstrap 95% CI plus sensitivity/specificity
+at the 0.5 detection threshold, per finding. It also reads NIH-style
+(`Finding Labels`) and CheXpert-style (one column per finding) label CSVs.
+
 ## Author
 Sudeep K S | MS Applied AI, Northeastern University
