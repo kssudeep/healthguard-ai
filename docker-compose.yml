@@ -4,7 +4,7 @@ services:
     build: .
     command: uvicorn api.main:app --host 0.0.0.0 --port 8000 --reload
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"  # localhost only — not reachable from the network
     environment:
       - GOOGLE_API_KEY=${GOOGLE_API_KEY}
       - GROQ_API_KEY=${GROQ_API_KEY}
@@ -24,7 +24,7 @@ services:
     build: .
     command: streamlit run ui/app.py --server.port 8501 --server.address 0.0.0.0
     ports:
-      - "8501:8501"
+      - "127.0.0.1:8501:8501"  # localhost only — not reachable from the network
     environment:
       - API_BASE=http://api:8000
       - API_KEY=${API_KEY}
@@ -35,7 +35,7 @@ services:
   redis:
     image: redis:7-alpine
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"  # localhost only — not reachable from the network
     volumes:
       - redis_data:/data
     restart: unless-stopped
@@ -44,7 +44,7 @@ services:
     image: ghcr.io/mlflow/mlflow:v2.12.1
     command: mlflow server --host 0.0.0.0 --port 5000 --backend-store-uri sqlite:///mlflow.db --default-artifact-root /mlflow/artifacts
     ports:
-      - "5001:5000"
+      - "127.0.0.1:5001:5000"  # localhost only — not reachable from the network
     volumes:
       - mlflow_data:/mlflow
     restart: unless-stopped
@@ -52,7 +52,7 @@ services:
   prometheus:
     image: prom/prometheus:latest
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"  # localhost only — not reachable from the network
     volumes:
       - ./config/prometheus.yml:/etc/prometheus/prometheus.yml
     restart: unless-stopped
