@@ -123,10 +123,22 @@ healthguard_ai/
 git clone https://github.com/kssudeep/healthguard-ai
 cd healthguard_ai
 cp .env.example .env          # Fill in API keys
-docker-compose up --build     # Spins up all services
+echo "API_KEY=$(openssl rand -hex 32)" >> .env   # Key for the HealthGuard API itself
+docker compose up --build     # Spins up all services
 # Visit http://localhost:8501  (Streamlit UI)
-# Visit http://localhost:8000/docs  (FastAPI Swagger)
-# Visit http://localhost:5000  (MLflow UI)
+# Visit http://localhost:8000/docs  (FastAPI Swagger — click "Authorize", paste API_KEY)
+# Visit http://localhost:5001  (MLflow UI)
+```
+
+### Calling the API
+
+Every `/api/v1/*` endpoint requires the `X-API-Key` header (`/health`, `/metrics`
+and `/docs` are open):
+
+```bash
+curl -H "X-API-Key: $API_KEY" \
+     -F "image=@chest.png" -F "symptoms=cough and fever for 3 days" \
+     http://localhost:8000/api/v1/analyse
 ```
 
 ## Dataset Setup

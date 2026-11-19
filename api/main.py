@@ -4,10 +4,9 @@ api/main.py
 FastAPI backend for HealthGuard AI.
 - Async file upload + pipeline trigger
 - Background task execution (Celery-ready)
-- JWT-based auth middleware
-- Rate limiting
+- API-key auth (X-API-Key header) on every /api/v1/* endpoint
 - Prometheus metrics endpoint
-- Swagger docs at /docs
+- Swagger docs at /docs (use "Authorize" to set the API key)
 """
 
 from __future__ import annotations
@@ -19,12 +18,12 @@ import threading
 from pathlib import Path
 from typing import Optional
 
-from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Depends, BackgroundTasks
+from fastapi import APIRouter, FastAPI, UploadFile, File, Form, HTTPException, Depends, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from prometheus_fastapi_instrumentator import Instrumentator
 
+from api.middleware.auth import require_api_key
 from api.schemas.request_schemas import AnalysisResponse
 from agents.critic_agent.agent import CRITIC_MODEL
 from agents.orchestrator.graph import run_pipeline
@@ -62,7 +61,13 @@ Instrumentator().instrument(app).expose(app)
 
 # In-memory job store (replace with Redis in production)
 _job_store: dict[str, dict] = {}
-security = HTTPBearer(auto_error=False)
+
+if not settings.API_KEY:
+    logger.error("[Auth] API_KEY is not set — all /api/v1 endpoints will return 503 until it is")
+
+# Every route on this router requires the X-API-Key header, so new endpoints
+# are protected by default. /health, /metrics and /docs stay on `app`, open.
+v1 = APIRouter(prefix="/api/v1", dependencies=[Depends(require_api_key)])
 
 
 # ── Health check ──────────────────────────────────────────────────────────────
@@ -89,8 +94,8 @@ async def root():
 
 # ── Main analysis endpoint ────────────────────────────────────────────────────
 
-@app.post(
-    "/api/v1/analyse",
+@v1.post(
+    "/analyse",
     response_model=AnalysisResponse,
     tags=["Analysis"],
     summary="Submit chest X-ray + symptoms for clinical analysis",
@@ -106,7 +111,6 @@ async def analyse(
     symptoms: str = Form(..., description="Patient symptom description"),
     patient_age: Optional[int] = Form(None, description="Patient age in years"),
     patient_sex: Optional[str] = Form(None, description="Patient sex: M, F, or unknown"),
-    credentials: HTTPAuthorizationCredentials = Depends(security),
 ):
     # Validate file type
     allowed_types = {".jpg", ".jpeg", ".png", ".dcm"}
@@ -219,8 +223,8 @@ def _run_pipeline_task(
 
 # ── Results polling ───────────────────────────────────────────────────────────
 
-@app.get(
-    "/api/v1/results/{job_id}",
+@v1.get(
+    "/results/{job_id}",
     tags=["Analysis"],
     summary="Poll for analysis results",
 )
@@ -243,8 +247,8 @@ async def get_results(job_id: str):
 
 # ── GradCAM image endpoint ────────────────────────────────────────────────────
 
-@app.get(
-    "/api/v1/gradcam/{session_id}",
+@v1.get(
+    "/gradcam/{session_id}",
     tags=["Analysis"],
     summary="Retrieve Grad-CAM heatmap for a session",
 )
@@ -257,8 +261,8 @@ async def get_gradcam(session_id: str):
 
 # ── MLflow run metadata ────────────────────────────────────────────────────────
 
-@app.get(
-    "/api/v1/runs/{mlflow_run_id}",
+@v1.get(
+    "/runs/{mlflow_run_id}",
     tags=["Monitoring"],
     summary="Get MLflow run metrics for a pipeline execution",
 )
@@ -274,7 +278,7 @@ async def get_mlflow_run(mlflow_run_id: str):
 
 # ── System stats ──────────────────────────────────────────────────────────────
 
-@app.get("/api/v1/stats", tags=["System"])
+@v1.get("/stats", tags=["System"])
 async def get_stats():
     total = len(_job_store)
     completed = sum(1 for j in _job_store.values() if j["status"] == "complete")
@@ -285,3 +289,8 @@ async def get_stats():
         "failed": failed,
         "success_rate": f"{(completed / total * 100):.1f}%" if total > 0 else "N/A",
     }
+
+
+# Must come after every @v1 route above: include_router copies the routes
+# that exist at the time it is called.
+app.include_router(v1)

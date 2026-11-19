@@ -10,13 +10,31 @@ Streamlit dashboard for HealthGuard AI.
 - MLflow metrics panel
 """
 
-import streamlit as st
-import requests
-import time
-from PIL import Image
 import io
+import os
+import time
 
-API_BASE = "http://api:8000"
+import requests
+import streamlit as st
+from PIL import Image
+
+API_BASE = os.getenv("API_BASE", "http://api:8000")
+# Sent as X-API-Key on every /api/v1 call; must match the API's API_KEY.
+API_HEADERS = {"X-API-Key": os.getenv("API_KEY", "")}
+# Cold starts (model loading) plus slow LLM responses can take 60–90 s.
+RESULT_TIMEOUT_S = 180
+
+
+def _auth_error(resp: requests.Response) -> bool:
+    """Shows a clear message for auth/config failures. Returns True if it handled one."""
+    if resp.status_code == 401:
+        st.error("❌ The API rejected the UI's API key. Check that API_KEY in .env is set and "
+                 "that the api and ui containers were restarted after changing it.")
+        return True
+    if resp.status_code == 503 and "API_KEY" in resp.text:
+        st.error("❌ The API has no API_KEY configured. Add API_KEY to .env and run `docker compose up -d`.")
+        return True
+    return False
 
 st.set_page_config(
     page_title="HealthGuard AI",
@@ -125,8 +143,12 @@ if submit:
                     "patient_age": patient_age,
                     "patient_sex": patient_sex,
                 },
+                headers=API_HEADERS,
                 timeout=120,
             )
+
+            if _auth_error(response):
+                st.stop()
 
             # Handle validation errors from API (400)
             if response.status_code == 400:
@@ -151,7 +173,7 @@ if submit:
 
         except Exception as e:
             st.error(f"❌ Connection error: {e}")
-            st.info("💡 Make sure the API is running at http://localhost:8000")
+            st.info(f"💡 Make sure the API is running at {API_BASE}")
             st.stop()
 
         # Poll for results with progress
@@ -168,18 +190,20 @@ if submit:
         ]
 
         stage = 0
-        for attempt in range(60):  # 60 second timeout
+        for attempt in range(RESULT_TIMEOUT_S):
             time.sleep(1)
             try:
                 result_resp = requests.get(
-                    f"{API_BASE}/api/v1/results/{job_id}", timeout=30
+                    f"{API_BASE}/api/v1/results/{job_id}", headers=API_HEADERS, timeout=30
                 )
+                if _auth_error(result_resp):
+                    st.stop()
                 result_data = result_resp.json()
-            except Exception:
+            except requests.RequestException:
                 continue
 
             status = result_data.get("status")
-            progress = min(0.95, attempt / 30)
+            progress = min(0.95, attempt / 60)
             progress_bar.progress(progress)
 
             if stage < len(pipeline_stages):
@@ -247,7 +271,7 @@ if "result" in st.session_state:
         try:
             session_id = result.get("session_id", "")
             gcam_resp = requests.get(
-                f"{API_BASE}/api/v1/gradcam/{session_id}", timeout=30
+                f"{API_BASE}/api/v1/gradcam/{session_id}", headers=API_HEADERS, timeout=30
             )
             if gcam_resp.status_code == 200:
                 gcam_img = Image.open(io.BytesIO(gcam_resp.content))

@@ -9,6 +9,7 @@ services:
       - GOOGLE_API_KEY=${GOOGLE_API_KEY}
       - GROQ_API_KEY=${GROQ_API_KEY}
       - LANGCHAIN_API_KEY=${LANGCHAIN_API_KEY}
+      - API_KEY=${API_KEY}
       - REDIS_URL=redis://redis:6379
       - MLFLOW_TRACKING_URI=http://mlflow:5000
     volumes:
@@ -26,6 +27,7 @@ services:
       - "8501:8501"
     environment:
       - API_BASE=http://api:8000
+      - API_KEY=${API_KEY}
     depends_on:
       - api
     restart: unless-stopped

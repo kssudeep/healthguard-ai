@@ -6,6 +6,8 @@ class Settings(BaseSettings):
     LANGCHAIN_API_KEY: str = ""
     LANGCHAIN_TRACING_V2: str = "false"
     LANGCHAIN_PROJECT: str = "healthguard-ai"
+    # Required for /api/v1/* (X-API-Key header). Empty = those endpoints return 503.
+    API_KEY: str = ""
     VISION_MODEL_WEIGHTS_PATH: str = "ml/vision/weights/densenet121_chestxray14.pth"
     FAISS_INDEX_PATH: str = "ml/rag/indexes/faiss_medical"
     BM25_CORPUS_PATH: str = "ml/rag/indexes/bm25_corpus.json"

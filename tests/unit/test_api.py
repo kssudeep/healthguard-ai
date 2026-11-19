@@ -78,10 +78,14 @@ def upload_root(tmp_path, monkeypatch):
     return root
 
 
+TEST_API_KEY = "test-api-key"
+
+
 @pytest.fixture
-def client(upload_root):
+def client(upload_root, monkeypatch):
+    monkeypatch.setattr(settings, "API_KEY", TEST_API_KEY)
     with patch.object(main, "run_pipeline", return_value={}):
-        yield TestClient(main.app)
+        yield TestClient(main.app, headers={"X-API-Key": TEST_API_KEY})
 
 
 def _post(client, filename, data, content_type="image/png"):
