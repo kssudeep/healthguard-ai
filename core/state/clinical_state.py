@@ -164,6 +164,7 @@ class ClinicalState(TypedDict):
     nlp_findings: Optional[NLPFindings]
     rag_findings: Optional[RAGFindings]
     critic_evaluation: Optional[CriticEvaluation]
+    reflection_count: int  # top-level circuit breaker — persists across loops
     final_report: Optional[ClinicalReport]
 
     # ── Message history (for LLM context) ────────────────────────────

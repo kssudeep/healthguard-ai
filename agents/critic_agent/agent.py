@@ -197,8 +197,8 @@ def run_critic_agent(state: ClinicalState) -> ClinicalState:
     nlp = state.get("nlp_findings")
     rag = state.get("rag_findings")
 
-    prior_eval = state.get("critic_evaluation")
-    reflection_count = prior_eval.reflection_count + 1 if prior_eval else 0
+    # Read from top-level state so count persists across reflection loops
+    reflection_count = state.get("reflection_count", 0)
 
     all_flags = []
 
@@ -266,6 +266,7 @@ def run_critic_agent(state: ClinicalState) -> ClinicalState:
 
     return {
         **state,
+        "reflection_count": reflection_count,
         "critic_evaluation": evaluation,
         "status": "critic_review",
         "messages": state["messages"] + [{

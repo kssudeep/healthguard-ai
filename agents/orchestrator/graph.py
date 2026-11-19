@@ -153,9 +153,26 @@ def route_after_critic(state: ClinicalState) -> Literal[
         logger.info("[Supervisor] Quality gate passed → Synthesizer")
         return "synthesizer"
 
-    # Always synthesize — reflection loop disabled (state reset bug)
-    logger.info("[Supervisor] Proceeding to synthesizer")
-    return "synthesizer"
+    # Reflection loop re-enabled — count now stored in top-level state
+    reflection_count = state.get("reflection_count", 0)
+
+    if reflection_count >= MAX_REFLECTION_LOOPS:
+        logger.warning(f"[Supervisor] Max reflections ({MAX_REFLECTION_LOOPS}) reached → forcing synthesis")
+        return "synthesizer"
+
+    # Determine weakest agent to re-run
+    vision_conf = state["vision_findings"].confidence if state.get("vision_findings") else 0
+    rag_docs = len(state["rag_findings"].retrieved_docs) if state.get("rag_findings") else 0
+
+    if vision_conf < 0.5:
+        logger.info(f"[Supervisor] Reflecting → Vision Agent (pass {reflection_count + 1}/{MAX_REFLECTION_LOOPS})")
+        return "vision_agent"
+    elif rag_docs < 2:
+        logger.info(f"[Supervisor] Reflecting → RAG Agent (pass {reflection_count + 1}/{MAX_REFLECTION_LOOPS})")
+        return "rag_agent"
+    else:
+        logger.info(f"[Supervisor] Reflecting → NLP Agent (pass {reflection_count + 1}/{MAX_REFLECTION_LOOPS})")
+        return "nlp_agent"
 
 
 def route_after_supervisor(state: ClinicalState) -> Literal["parallel", "fail"]:
@@ -266,6 +283,7 @@ def run_pipeline(
         "pipeline_start_time": time.time(),
         "mlflow_run_id": "",
         "langsmith_trace_id": "",
+        "reflection_count": 0,  # top-level circuit breaker
     }
 
     graph = build_graph(redis_url=settings.REDIS_URL)

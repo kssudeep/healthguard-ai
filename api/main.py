@@ -29,6 +29,8 @@ from api.schemas.request_schemas import AnalysisRequest, AnalysisResponse, Repor
 from api.middleware.auth import verify_token
 from api.middleware.rate_limiter import RateLimiter
 from agents.orchestrator.graph import run_pipeline
+from agents.validation_agent.agent import run_validation_agent
+from PIL import Image as PILImage
 from config.settings import settings
 
 logger = logging.getLogger(__name__)
@@ -122,6 +124,14 @@ async def analyse(
 
     with open(image_path, "wb") as f:
         shutil.copyfileobj(image.file, f)
+
+    # Run input validation before starting pipeline
+    pil_image = PILImage.open(image_path)
+    is_valid, validation_msg = run_validation_agent(pil_image, symptoms)
+    if not is_valid:
+        import shutil as _shutil
+        _shutil.rmtree(upload_dir, ignore_errors=True)
+        raise HTTPException(status_code=400, detail=validation_msg)
 
     logger.info(f"[API] Job {job_id} created for {image.filename}")
 
