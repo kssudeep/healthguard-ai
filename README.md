@@ -197,5 +197,20 @@ Thresholds don't fully transfer between hospitals (Infiltration still fires on
 41/80 Montgomery normals), so each deployment site needs its own calibration
 and validation.
 
+## Input validation
+
+Before any model or LLM runs, the API rejects uploads that aren't chest X-rays
+and symptom text with nothing clinical in it:
+
+- **Image:** cheap pixel checks (colour photos, odd aspect ratios), then a CLIP
+  zero-shot check — "chest X-ray" vs screenshot, photo, document, other scans.
+  All 800 Montgomery + Shenzhen X-rays scored ≥ 0.997; screenshots and photos
+  ≤ 0.05 (threshold 0.5). Re-measure with:
+  `$RUN python scripts/evaluate_xray_detector.py --xrays "/data/montgomery/images/*.png" "/data/shenzhen/images/*.png" --others "/data/your_screenshots/*.png"`
+- **Symptoms:** needs a symptom from the curated chest-focused lexicon, a chest
+  condition under investigation ("rule out pneumonia"), or "no symptoms /
+  routine screening". A single symptom with no duration ("I have fever") is
+  accepted with a warning asking for more detail.
+
 ## Author
 Sudeep K S | MS Applied AI, Northeastern University

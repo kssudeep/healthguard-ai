@@ -81,6 +81,18 @@ def upload_root(tmp_path, monkeypatch):
 TEST_API_KEY = "test-api-key"
 
 
+@pytest.fixture(autouse=True)
+def fake_models():
+    """The synthetic test images aren't real X-rays, so the CLIP detector is faked
+    to say they are; individual tests override it. NER is faked so CI downloads nothing."""
+    from agents.nlp_agent import agent as nlp
+    from agents.validation_agent import agent as val
+
+    with patch.object(val, "chest_xray_probability", return_value=(0.99, "a photograph")) as detector, \
+         patch.object(nlp, "get_ner_pipeline", return_value=lambda text: []):
+        yield detector
+
+
 @pytest.fixture
 def client(upload_root, monkeypatch):
     monkeypatch.setattr(settings, "API_KEY", TEST_API_KEY)
@@ -88,11 +100,11 @@ def client(upload_root, monkeypatch):
         yield TestClient(main.app, headers={"X-API-Key": TEST_API_KEY})
 
 
-def _post(client, filename, data, content_type="image/png"):
+def _post(client, filename, data, content_type="image/png", symptoms=SYMPTOMS):
     return client.post(
         "/api/v1/analyse",
         files={"image": (filename, data, content_type)},
-        data={"symptoms": SYMPTOMS, "patient_age": "65", "patient_sex": "M"},
+        data={"symptoms": symptoms, "patient_age": "65", "patient_sex": "M"},
     )
 
 
@@ -137,6 +149,30 @@ class TestAnalyseUpload:
         # Some NIH ChestX-ray14 PNGs are stored as RGBA; they must not be rejected.
         resp = _post(client, "nih.png", _xray_like_png(mode="RGBA"))
         assert resp.status_code == 200, resp.text
+
+    def test_screenshot_is_rejected_by_the_xray_detector(self, client, fake_models, upload_root):
+        fake_models.return_value = (0.01, "a screenshot")
+        resp = _post(client, "screenshot.png", _xray_like_png())
+        assert resp.status_code == 400
+        assert "screenshot" in resp.json()["detail"]
+        main.run_pipeline.assert_not_called()
+        assert not any(p.is_file() for p in upload_root.rglob("*"))
+
+    def test_detector_failure_fails_closed_with_503(self, client, fake_models):
+        fake_models.side_effect = OSError("weights missing")
+        resp = _post(client, "chest.png", _xray_like_png())
+        assert resp.status_code == 503
+        main.run_pipeline.assert_not_called()
+
+    def test_single_symptom_is_accepted_with_a_warning(self, client):
+        resp = _post(client, "chest.png", _xray_like_png(), symptoms="i have fever")
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["warnings"] and "fever" in resp.json()["warnings"][0]
+
+    def test_text_without_symptoms_is_rejected(self, client):
+        resp = _post(client, "chest.png", _xray_like_png(), symptoms="I am hungry today and want pizza")
+        assert resp.status_code == 400
+        assert "No symptoms relevant to a chest X-ray" in resp.json()["detail"]
 
     def test_pipeline_task_does_not_block_event_loop(self):
         # An async background task running the (blocking) pipeline freezes every

@@ -13,6 +13,8 @@ class AnalysisResponse(BaseModel):
     status: str
     message: str
     estimated_time_seconds: int = 25
+    # Input accepted, but the report would benefit from more detail
+    warnings: list[str] = []
 
 
 class ReportStatus(BaseModel):

@@ -22,6 +22,7 @@ from fastapi import APIRouter, FastAPI, UploadFile, File, Form, HTTPException, D
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from prometheus_fastapi_instrumentator import Instrumentator
+from starlette.concurrency import run_in_threadpool
 
 from api.middleware.auth import require_api_key
 from api.schemas.request_schemas import AnalysisResponse
@@ -133,8 +134,10 @@ async def analyse(
 
     # Decode with the vision agent's loader so validation sees exactly what the
     # model will see: DICOM is supported and RGBA/palette PNGs become RGB.
+    # Decoding and validation are CPU-bound (large PNGs, the CLIP detector), so
+    # they run in a worker thread instead of blocking the event loop.
     try:
-        pil_image, _ = load_image(image_path)
+        pil_image, _ = await run_in_threadpool(load_image, image_path)
     except Exception as e:
         shutil.rmtree(upload_dir, ignore_errors=True)
         logger.warning(f"[API] Could not decode upload {original_name!r}: {e}")
@@ -143,10 +146,19 @@ async def analyse(
             detail=f"Could not read the uploaded file as a {suffix} image. Please upload a valid chest X-ray.",
         ) from None
 
-    is_valid, validation_msg = run_validation_agent(pil_image, symptoms)
-    if not is_valid:
+    try:
+        validation = await run_in_threadpool(run_validation_agent, pil_image, symptoms)
+    except Exception as e:
+        # Fail closed: if the X-ray detector can't run, don't accept unchecked images.
         shutil.rmtree(upload_dir, ignore_errors=True)
-        raise HTTPException(status_code=400, detail=validation_msg)
+        logger.error(f"[API] Input validation unavailable: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=503,
+            detail="The image check is temporarily unavailable. Please try again shortly.",
+        ) from None
+    if not validation.is_valid:
+        shutil.rmtree(upload_dir, ignore_errors=True)
+        raise HTTPException(status_code=400, detail=validation.message)
 
     logger.info(f"[API] Job {job_id} created for {original_name!r}")
 
@@ -173,6 +185,7 @@ async def analyse(
         status="queued",
         message="Analysis pipeline started. Poll /api/v1/results/{job_id} for results.",
         estimated_time_seconds=25,
+        warnings=validation.warnings,
     )
 
 

@@ -43,8 +43,8 @@ def test_map_ner_label(raw, expected):
 
 def test_ner_symptom_labels_are_kept():
     # Regression: d4data labels ("Sign_symptom") used to be dropped entirely.
-    found, _, _ = _symptoms("Patient reports anosmia.", ("Sign_symptom", "anosmia"))
-    assert found == ["anosmia"]
+    found, _, _ = _symptoms("Patient reports pruritus.", ("Sign_symptom", "pruritus"))
+    assert found == ["pruritus"]
 
 
 # ── Extraction ────────────────────────────────────────────────────────────────

@@ -155,7 +155,11 @@ class XRVChestModel(nn.Module):
 
     def __init__(self, weights: str = XRV_WEIGHTS, calibrated: bool = True):
         super().__init__()
-        import torchxrayvision as xrv  # lazy: heavy import, and tests mock the model
+        # Lazy: heavy import, and tests mock the model. Importing torchxrayvision
+        # adds its baseline_models folders (one has a `config` module) to
+        # sys.path, so config.settings must already be imported — it is, at the
+        # top of this module. Don't import torchxrayvision at module level.
+        import torchxrayvision as xrv
 
         self._xrv = xrv
         self.model = xrv.models.DenseNet(weights=weights)

@@ -154,7 +154,15 @@ if submit:
             if response.status_code == 400:
                 error_detail = response.json().get("detail", "Invalid input.")
                 st.error(f"❌ Input rejected: {error_detail}")
-                st.info("💡 Please upload a valid chest X-ray image (grayscale radiograph, not a photo or selfie).")
+                if "symptom" in error_detail.lower():
+                    st.info("💡 Describe what the patient is experiencing and for how long, "
+                            "e.g. \"dry cough and fever for 3 days\".")
+                else:
+                    st.info("💡 Please upload a frontal chest X-ray (not a screenshot, photo, or other scan).")
+                st.stop()
+
+            if response.status_code == 503:
+                st.error(f"❌ {response.json().get('detail', 'Service temporarily unavailable.')}")
                 st.stop()
 
             # Handle other API errors
@@ -170,6 +178,8 @@ if submit:
             job_id = job_data["job_id"]
             st.session_state["job_id"] = job_id
             st.success(f"✅ Job submitted: **{job_id}**")
+            for warning in job_data.get("warnings", []):
+                st.warning(f"⚠️ {warning}")
 
         except Exception as e:
             st.error(f"❌ Connection error: {e}")
