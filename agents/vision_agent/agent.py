@@ -13,6 +13,7 @@ Vision Agent for HealthGuard AI.
 """
 
 from __future__ import annotations
+import json
 import time
 import logging
 import os
@@ -60,6 +61,37 @@ TRANSFORM = T.Compose([
 
 
 XRV_WEIGHTS = "densenet121-res224-all"
+XRV_VERSION = f"torchxrayvision/{XRV_WEIGHTS}"
+
+# Per-finding detection thresholds fitted by scripts/calibrate_vision.py.
+CALIBRATION_PATH = Path(__file__).resolve().parents[2] / "config" / "vision_calibration.json"
+
+
+def load_calibration(model_version: str, path: Path | None = None) -> dict | None:
+    """The calibration record for this model version, or None if absent/unusable."""
+    path = path or CALIBRATION_PATH
+    if not path.exists():
+        return None
+    data = json.loads(path.read_text())
+    if data.get("model") != model_version:
+        logger.warning(f"[VisionAgent] Calibration in {path} is for {data.get('model')}, not {model_version}; ignoring")
+        return None
+    missing = [c for c in PATHOLOGY_CLASSES if c not in data.get("thresholds", {})]
+    if missing:
+        logger.warning(f"[VisionAgent] Calibration in {path} lacks thresholds for {missing}; ignoring")
+        return None
+    return data
+
+
+def rescale_to_thresholds(scores: torch.Tensor, thresholds: torch.Tensor) -> torch.Tensor:
+    """Piecewise-linear map that puts each finding's threshold at 0.5.
+
+    Same idea as TorchXRayVision's op_norm: [0, t] → [0, 0.5] and [t, 1] → [0.5, 1],
+    so "score ≥ 0.5 means detected" holds after recalibration too.
+    """
+    below = scores / thresholds * 0.5
+    above = 0.5 + (scores - thresholds) / (1 - thresholds) * 0.5
+    return torch.where(scores < thresholds, below, above).clamp(0.0, 1.0)
 
 
 class ChestXRayModel(nn.Module):
@@ -114,9 +146,14 @@ class XRVChestModel(nn.Module):
     Research/demo use only: trained on NIH, PadChest, CheXpert, MIMIC-CXR, Google
     NIH relabels, OpenI and RSNA, several of which forbid commercial use. A
     product needs its own weights trained on commercially licensed data.
+
+    With calibrated=True (default) and a matching config/vision_calibration.json,
+    scores are rescaled so the calibrated per-finding thresholds sit at 0.5.
+    The model's built-in thresholds flag almost every normal X-ray (Montgomery:
+    specificity 1%), so the calibration is what makes "detected" meaningful.
     """
 
-    def __init__(self, weights: str = XRV_WEIGHTS):
+    def __init__(self, weights: str = XRV_WEIGHTS, calibrated: bool = True):
         super().__init__()
         import torchxrayvision as xrv  # lazy: heavy import, and tests mock the model
 
@@ -134,6 +171,13 @@ class XRVChestModel(nn.Module):
         self._crop = xrv.datasets.XRayCenterCrop()
         self._resize = xrv.datasets.XRayResizer(224)
 
+        self.calibration = load_calibration(self.version) if calibrated else None
+        thresholds = (
+            torch.tensor([self.calibration["thresholds"][c] for c in PATHOLOGY_CLASSES])
+            if self.calibration else None
+        )
+        self.register_buffer("thresholds", thresholds, persistent=False)
+
     def preprocess(self, img: Image.Image) -> torch.Tensor:
         """PIL image → 1×224×224 tensor scaled to TorchXRayVision's [-1024, 1024] range."""
         arr = self._xrv.datasets.normalize(np.asarray(img.convert("L"), dtype=np.float32), 255)
@@ -141,11 +185,20 @@ class XRVChestModel(nn.Module):
         return torch.from_numpy(np.ascontiguousarray(arr)).float()
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return self.model(x)[:, self.class_index]
+        out = self.model(x)[:, self.class_index]
+        if self.thresholds is not None:
+            out = rescale_to_thresholds(out, self.thresholds)
+        return out
 
     def get_features_layer(self):
         """Final dense block, for GradCAM."""
         return self.model.features.denseblock4
+
+
+def _calibration_note(calibration: dict | None) -> str:
+    if not calibration:
+        return "built-in thresholds, uncalibrated"
+    return f"thresholds calibrated on {calibration.get('dataset', 'unknown data')}"
 
 
 def describe_vision_backend() -> str:
@@ -153,10 +206,19 @@ def describe_vision_backend() -> str:
     weights_path = settings.VISION_MODEL_WEIGHTS_PATH
     if weights_path and Path(weights_path).exists():
         return f"densenet121 fine-tuned ({Path(weights_path).name})"
-    return f"torchxrayvision {XRV_WEIGHTS} (pretrained chest X-ray model, research use only)"
+    note = _calibration_note(load_calibration(XRV_VERSION))
+    return f"torchxrayvision {XRV_WEIGHTS} (pretrained chest X-ray model, research use only; {note})"
 
 
-def load_model(weights_path: str = None) -> nn.Module:
+def describe_model(model: nn.Module) -> str:
+    """Description of an already-loaded model, including its calibration state."""
+    version = str(getattr(model, "version", type(model).__name__))
+    if version.startswith("torchxrayvision/"):
+        return f"{version} ({_calibration_note(getattr(model, 'calibration', None))})"
+    return version
+
+
+def load_model(weights_path: str = None, calibrated: bool = True) -> nn.Module:
     """
     Our fine-tuned checkpoint if one exists, otherwise TorchXRayVision's
     pretrained chest X-ray model.
@@ -172,8 +234,8 @@ def load_model(weights_path: str = None) -> nn.Module:
         model.version = f"healthguard-densenet121:{Path(weights_path).name}"
         logger.info(f"[VisionAgent] Loaded fine-tuned weights from {weights_path}")
     else:
-        model = XRVChestModel()
-        logger.info(f"[VisionAgent] Using {describe_vision_backend()}")
+        model = XRVChestModel(calibrated=calibrated)
+        logger.info(f"[VisionAgent] Using {describe_model(model)}")
     model.eval()
     return model
 
@@ -190,6 +252,23 @@ def get_model() -> tuple[nn.Module, torch.device]:
         _model = load_model(settings.VISION_MODEL_WEIGHTS_PATH).to(_device)
         logger.info(f"[VisionAgent] Model loaded on {_device}")
     return _model, _device
+
+
+def score_images(paths: list, model: nn.Module | None = None, batch_size: int = 16,
+                 progress: bool = True) -> np.ndarray:
+    """(N, 14) finding scores in PATHOLOGY_CLASSES order, exactly as the agent computes them."""
+    if model is None:
+        model, device = get_model()
+    else:
+        device = next(model.parameters()).device
+    out = []
+    with torch.no_grad():
+        for i in range(0, len(paths), batch_size):
+            batch = torch.stack([model.preprocess(load_image(str(p))[0]) for p in paths[i:i + batch_size]])
+            out.append(model(batch.to(device)).cpu().numpy())
+            if progress:
+                print(f"  scored {min(i + batch_size, len(paths))}/{len(paths)}", flush=True)
+    return np.concatenate(out)
 
 
 # ── DICOM / image loading ─────────────────────────────────────────────────────
@@ -336,7 +415,7 @@ def run_vision_agent(state: ClinicalState) -> ClinicalState:
             gradcam_heatmap_path=gradcam_path,
             image_quality_score=quality_score,
             dicom_metadata=dicom_meta,
-            model_version=str(getattr(model, "version", "unknown")),
+            model_version=describe_model(model),
             inference_time_ms=elapsed,
         )
 

@@ -9,7 +9,7 @@ import importlib.util
 import json
 import math
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pytest
@@ -72,7 +72,8 @@ def test_main_writes_report(tmp_path):
 
     scores = np.zeros((4, 14))
     scores[2, 3] = scores[3, 5] = 0.9  # abnormal images have one high finding
-    with patch.object(ev, "predict", return_value=scores):
+    with patch.object(ev, "load_eval_model", return_value=MagicMock(version="fake-model")), \
+         patch.object(ev, "predict", return_value=scores):
         assert ev.main(["--labels", str(tmp_path / "labels.csv"), "--bootstrap", "50"]) == 0
 
     out = json.loads((tmp_path / "eval" / "metrics.json").read_text())

@@ -163,20 +163,39 @@ chest X-ray DenseNet-121 (`densenet121-res224-all`). Those weights are for
 research/demo use only — they were trained on datasets whose licences restrict
 commercial use.
 
-Measure it on a labelled set it was **not** trained on, e.g. the NLM Montgomery
-County TB set (138 images). Keep the data outside this repo: its terms ask that
-it not be shared outside your research group.
+Its built-in per-finding thresholds flag almost every normal X-ray from other
+hospitals, so the agent applies thresholds calibrated on a separate dataset
+(`config/vision_calibration.json`, written by `scripts/calibrate_vision.py`).
+Always calibrate on one dataset and evaluate on another. The NLM tuberculosis
+sets work well for this and are not in the model's training data. Keep them
+outside this repo: their terms ask that they not be shared outside your group.
 
 ```bash
-python scripts/download_montgomery.py --out ~/Documents/healthguard_data/montgomery
-docker compose run --rm --no-deps -v ~/Documents/healthguard_data:/data:ro \
-  -v ~/Documents/healthguard_data/eval:/eval api \
-  python scripts/evaluate_vision.py --labels /data/montgomery/labels.csv --out /eval/montgomery
+python scripts/download_nlm_tb.py --dataset shenzhen   --out ~/Documents/healthguard_data/shenzhen
+python scripts/download_nlm_tb.py --dataset montgomery --out ~/Documents/healthguard_data/montgomery
+RUN="docker compose run --rm --no-deps -v $HOME/Documents/healthguard_data:/data:ro -v $HOME/Documents/healthguard_data/eval:/eval api"
+
+# 1. fit thresholds on Shenzhen's normal images (writes config/vision_calibration.json)
+$RUN python scripts/calibrate_vision.py --labels /data/shenzhen/labels.csv \
+     --dataset-name "NLM Shenzhen" --target-specificity 0.90 --scores-cache /eval/shenzhen_raw_scores.csv
+# 2. test on Montgomery (add --uncalibrated for the built-in thresholds)
+$RUN python scripts/evaluate_vision.py --labels /data/montgomery/labels.csv --out /eval/montgomery
 ```
 
 The report gives AUC-ROC with a bootstrap 95% CI plus sensitivity/specificity
-at the 0.5 detection threshold, per finding. It also reads NIH-style
+at the detection threshold, per finding. It also reads NIH-style
 (`Finding Labels`) and CheXpert-style (one column per finding) label CSVs.
+
+Current results on Montgomery (138 images, TB vs normal, "any finding detected"):
+
+| Thresholds | AUC (95% CI) | Sensitivity | Specificity |
+|---|---|---:|---:|
+| Built-in (0.5) | 0.884 (0.818–0.939) | 100% | 1% |
+| Calibrated on Shenzhen, 90% target | 0.899 (0.839–0.947) | 97% | 45% |
+
+Thresholds don't fully transfer between hospitals (Infiltration still fires on
+41/80 Montgomery normals), so each deployment site needs its own calibration
+and validation.
 
 ## Author
 Sudeep K S | MS Applied AI, Northeastern University

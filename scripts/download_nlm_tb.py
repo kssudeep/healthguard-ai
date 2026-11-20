@@ -1,11 +1,13 @@
 """
-scripts/download_montgomery.py
+scripts/download_nlm_tb.py
 
-Downloads the NLM Montgomery County chest X-ray set (138 adult CXRs: 80 normal,
-58 tuberculosis; readings reviewed by a radiologist) and writes labels.csv for
-scripts/evaluate_vision.py.
+Downloads an NLM tuberculosis chest X-ray set and writes labels.csv
+(image, abnormal) for scripts/evaluate_vision.py / calibrate_vision.py:
 
-    python scripts/download_montgomery.py --out ~/Documents/healthguard_data/montgomery
+  montgomery  138 adult CXRs (80 normal, 58 TB), ~0.6 GB, Montgomery County, USA
+  shenzhen    662 adult CXRs (326 normal, 336 TB), ~3.8 GB, Shenzhen No.3 Hospital
+
+    python scripts/download_nlm_tb.py --dataset montgomery --out ~/Documents/healthguard_data/montgomery
 
 Terms (from the dataset readme): cite the source, and do not share the data
 outside your research group/organization. Keep it OUT of this repository —
@@ -25,8 +27,14 @@ from concurrent.futures import ThreadPoolExecutor
 from html.parser import HTMLParser
 from pathlib import Path
 
-BASE = "https://data.lhncbc.nlm.nih.gov/public/Tuberculosis-Chest-X-ray-Datasets/Montgomery-County-CXR-Set/MontgomerySet/"
-FILENAME_RE = re.compile(r"^MCUCXR_\d{4}_([01])\.(png|txt)$")
+ROOT = "https://data.lhncbc.nlm.nih.gov/public/Tuberculosis-Chest-X-ray-Datasets/"
+DATASETS = {
+    "montgomery": ROOT + "Montgomery-County-CXR-Set/MontgomerySet/",
+    "shenzhen": ROOT + "Shenzhen-Hospital-CXR-Set/",
+}
+# MCUCXR_0001_0.png (Montgomery) / CHNCXR_0001_0.png (Shenzhen); suffix 1 = TB
+FILENAME_RE = re.compile(r"^(?:MCUCXR|CHNCXR)_\d{4}_([01])\.(png|txt)$")
+BASE = ""  # set from --dataset
 
 
 class _Links(HTMLParser):
@@ -67,9 +75,12 @@ def _fetch(folder: str, name: str, dest: Path) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--dataset", required=True, choices=sorted(DATASETS))
     ap.add_argument("--out", required=True, type=Path, help="Output directory (outside the repo)")
     ap.add_argument("--workers", type=int, default=6)
     args = ap.parse_args()
+    global BASE
+    BASE = DATASETS[args.dataset]
 
     out = args.out.expanduser().resolve()
     if (Path(__file__).resolve().parents[1]) in out.parents:

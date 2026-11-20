@@ -130,19 +130,18 @@ def compute_metrics(y: np.ndarray, scores: np.ndarray, threshold: float = 0.5,
 
 # ── Inference ─────────────────────────────────────────────────────────────────
 
-def predict(paths: list[Path], batch_size: int = 16) -> np.ndarray:
-    """Returns an (N, 14) array of finding scores in PATHOLOGY_CLASSES order."""
-    import torch
-    from agents.vision_agent.agent import get_model, load_image
+def load_eval_model(calibrated: bool = True):
+    from agents.vision_agent.agent import load_model
+    from config.settings import settings
 
-    model, device = get_model()
-    out = []
-    with torch.no_grad():
-        for i in range(0, len(paths), batch_size):
-            batch = torch.stack([model.preprocess(load_image(str(p))[0]) for p in paths[i:i + batch_size]])
-            out.append(model(batch.to(device)).cpu().numpy())
-            print(f"  scored {min(i + batch_size, len(paths))}/{len(paths)}", flush=True)
-    return np.concatenate(out)
+    return load_model(settings.VISION_MODEL_WEIGHTS_PATH, calibrated=calibrated)
+
+
+def predict(paths: list[Path], model) -> np.ndarray:
+    """(N, 14) finding scores in PATHOLOGY_CLASSES order, computed as the app does."""
+    from agents.vision_agent.agent import score_images
+
+    return score_images(paths, model)
 
 
 def evaluate(scores: np.ndarray, targets: dict[str, np.ndarray], threshold: float,
@@ -187,6 +186,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--threshold", type=float, default=0.5)
     ap.add_argument("--bootstrap", type=int, default=1000, help="Bootstrap resamples for the AUC CI (0 = off)")
     ap.add_argument("--out", type=Path, help="Results folder (default: <labels folder>/eval)")
+    ap.add_argument("--uncalibrated", action="store_true",
+                    help="Ignore config/vision_calibration.json (model's built-in thresholds)")
     args = ap.parse_args(argv)
 
     with open(args.labels, newline="") as f:
@@ -202,14 +203,15 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{len(missing)} images not found, e.g. {missing[0]}", file=sys.stderr)
         return 1
 
-    from agents.vision_agent.agent import describe_vision_backend
+    from agents.vision_agent.agent import describe_model
 
-    print(f"Scoring {len(paths)} images ({fmt} labels) with {describe_vision_backend()}")
+    model = load_eval_model(calibrated=not args.uncalibrated)
+    print(f"Scoring {len(paths)} images ({fmt} labels) with {describe_model(model)}")
     t0 = time.time()
-    scores = predict(paths)
+    scores = predict(paths, model)
     results = evaluate(scores, targets, args.threshold, args.bootstrap)
     meta = {
-        "dataset": str(args.labels), "format": fmt, "model": describe_vision_backend(),
+        "dataset": str(args.labels), "format": fmt, "model": describe_model(model),
         "n_images": len(paths), "threshold": args.threshold, "bootstrap": args.bootstrap,
         "date": time.strftime("%Y-%m-%d %H:%M"), "seconds": round(time.time() - t0, 1),
     }

@@ -7,6 +7,7 @@ never downloads them.
 """
 import glob
 import importlib.util
+import json
 import os
 from unittest.mock import MagicMock, patch
 
@@ -101,11 +102,41 @@ def test_fallback_diagnosis_requires_a_detected_finding():
     assert _fallback_diagnosis(None) == "Undetermined"
 
 
+# ── Calibration ───────────────────────────────────────────────────────────────
+
+def test_rescale_puts_each_threshold_at_half():
+    t = torch.tensor([0.7, 0.5, 0.9])
+    assert torch.allclose(vision.rescale_to_thresholds(t, t), torch.full((3,), 0.5))
+    s = torch.tensor([0.35, 0.75, 0.0])
+    assert torch.allclose(vision.rescale_to_thresholds(s, t), torch.tensor([0.25, 0.75, 0.0]))
+    grid = torch.linspace(0, 1, 101)
+    out = vision.rescale_to_thresholds(grid, torch.full((101,), 0.8))
+    assert torch.all(out[1:] >= out[:-1]) and out[0] == 0 and out[-1] == 1   # monotonic, endpoints fixed
+
+
+def _write_calibration(path, model=vision.XRV_VERSION, thresholds=None):
+    thresholds = thresholds if thresholds is not None else {c: 0.6 for c in vision.PATHOLOGY_CLASSES}
+    path.write_text(json.dumps({"model": model, "dataset": "Test set", "thresholds": thresholds}))
+    return path
+
+
+def test_load_calibration(tmp_path):
+    assert vision.load_calibration(vision.XRV_VERSION, tmp_path / "none.json") is None
+    good = _write_calibration(tmp_path / "good.json")
+    assert vision.load_calibration(vision.XRV_VERSION, good)["thresholds"]["Effusion"] == 0.6
+    other_model = _write_calibration(tmp_path / "other.json", model="some/other-model")
+    assert vision.load_calibration(vision.XRV_VERSION, other_model) is None
+    partial = _write_calibration(tmp_path / "partial.json", thresholds={"Effusion": 0.6})
+    assert vision.load_calibration(vision.XRV_VERSION, partial) is None
+
+
 # ── Real TorchXRayVision model ────────────────────────────────────────────────
 
 @pytest.fixture(scope="module")
 def xrv_model():
-    return vision.XRVChestModel()
+    # Uncalibrated, so outputs can be compared with the raw TorchXRayVision model
+    # regardless of what config/vision_calibration.json contains.
+    return vision.XRVChestModel(calibrated=False)
 
 
 def _xray_like():
@@ -129,8 +160,27 @@ def test_xrv_is_deterministic_across_instances(xrv_model):
     x = xrv_model.preprocess(_xray_like()).unsqueeze(0)
     with torch.no_grad():
         a = xrv_model(x)
-        b = vision.XRVChestModel().eval()(x)
+        b = vision.XRVChestModel(calibrated=False).eval()(x)
     assert torch.equal(a, b)  # the old random head gave different "diagnoses" on every restart
+
+
+@needs_xrv
+def test_xrv_calibration_is_applied(tmp_path, monkeypatch):
+    x = vision.XRVChestModel(calibrated=False).eval()
+    inp = x.preprocess(_xray_like()).unsqueeze(0)
+    with torch.no_grad():
+        raw = x(inp)
+    # thresholds of 0.5 everywhere must leave scores unchanged
+    monkeypatch.setattr(vision, "CALIBRATION_PATH", _write_calibration(
+        tmp_path / "half.json", thresholds={c: 0.5 for c in vision.PATHOLOGY_CLASSES}))
+    with torch.no_grad():
+        assert torch.allclose(vision.XRVChestModel().eval()(inp), raw, atol=1e-6)
+    # real thresholds rescale every finding as rescale_to_thresholds says
+    monkeypatch.setattr(vision, "CALIBRATION_PATH", _write_calibration(tmp_path / "c.json"))
+    cal = vision.XRVChestModel().eval()
+    assert "calibrated on Test set" in vision.describe_model(cal)
+    with torch.no_grad():
+        assert torch.allclose(cal(inp), vision.rescale_to_thresholds(raw, torch.full((14,), 0.6)), atol=1e-6)
 
 
 @needs_xrv

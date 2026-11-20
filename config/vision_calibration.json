@@ -1,0 +1,67 @@
+{
+  "model": "torchxrayvision/densenet121-res224-all",
+  "dataset": "NLM Shenzhen (normal images, n=326)",
+  "method": "Per-finding threshold = 0.9850-quantile of scores on normal images, clipped to [0.5, 0.99]; q chosen as the smallest giving >= 90% of normal images with no detected finding.",
+  "target_specificity_any_finding": 0.9,
+  "quantile": 0.985,
+  "calibration_set_results": {
+    "before (built-in 0.5)": {
+      "specificity_any_finding": 0.30368098159509205,
+      "sensitivity_any_finding": 0.8660714285714286,
+      "normals_flagged_per_finding": {
+        "Atelectasis": 15,
+        "Cardiomegaly": 13,
+        "Effusion": 0,
+        "Infiltration": 14,
+        "Mass": 59,
+        "Nodule": 51,
+        "Pneumonia": 0,
+        "Pneumothorax": 17,
+        "Consolidation": 5,
+        "Edema": 0,
+        "Emphysema": 55,
+        "Fibrosis": 211,
+        "Pleural_Thickening": 24,
+        "Hernia": 2
+      }
+    },
+    "after": {
+      "specificity_any_finding": 0.901840490797546,
+      "sensitivity_any_finding": 0.5208333333333334,
+      "normals_flagged_per_finding": {
+        "Atelectasis": 5,
+        "Cardiomegaly": 5,
+        "Effusion": 0,
+        "Infiltration": 5,
+        "Mass": 5,
+        "Nodule": 5,
+        "Pneumonia": 0,
+        "Pneumothorax": 5,
+        "Consolidation": 5,
+        "Edema": 0,
+        "Emphysema": 5,
+        "Fibrosis": 5,
+        "Pleural_Thickening": 5,
+        "Hernia": 2
+      }
+    },
+    "note": "in-sample: optimistic; evaluate on a different dataset"
+  },
+  "created": "2026-11-19",
+  "thresholds": {
+    "Atelectasis": 0.5299,
+    "Cardiomegaly": 0.5254,
+    "Effusion": 0.5,
+    "Infiltration": 0.5282,
+    "Mass": 0.5291,
+    "Nodule": 0.5117,
+    "Pneumonia": 0.5,
+    "Pneumothorax": 0.5031,
+    "Consolidation": 0.5,
+    "Edema": 0.5,
+    "Emphysema": 0.5027,
+    "Fibrosis": 0.5298,
+    "Pleural_Thickening": 0.508,
+    "Hernia": 0.5
+  }
+}
