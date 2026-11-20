@@ -41,7 +41,11 @@ WorkflowStatus = Literal[
 class VisionFindings:
     """Outputs from the Vision Agent (DenseNet-121 + GradCAM)."""
     pathologies: dict[str, float] = field(default_factory=dict)
-    # e.g. {"Pneumonia": 0.87, "Effusion": 0.43, "Cardiomegaly": 0.12}
+    # Clearly detected findings only (score >= threshold + borderline margin), e.g. {"Effusion": 0.81}
+    borderline: dict[str, float] = field(default_factory=dict)
+    # Within the margin of the threshold — indeterminate, not to be reported as present
+    scores: dict[str, float] = field(default_factory=dict)
+    # All 14 finding scores, for the report's imaging check
     top_finding: str = ""
     confidence: float = 0.0
     gradcam_heatmap_path: str = ""       # saved heatmap PNG path
@@ -119,6 +123,17 @@ class ClinicalReport:
     """Final structured report output by the Synthesizer."""
     patient_summary: str = ""
     primary_diagnosis: str = ""
+    # What the X-ray model found vs what the symptoms suggest, kept separate so a
+    # symptom-based diagnosis is never presented as if the X-ray showed it.
+    imaging_impression: str = ""
+    clinical_impression: str = ""
+    # Deterministic (not LLM) check of the diagnosis against the X-ray scores:
+    # "supports" | "does_not_support" | "inconclusive" | "not_assessed"
+    imaging_verdict: str = ""
+    imaging_check_summary: str = ""
+    imaging_scores: dict[str, float] = field(default_factory=dict)
+    imaging_status: dict[str, str] = field(default_factory=dict)   # "detected" | "borderline" | "not detected"
+    imaging_bands: str = ""                                         # e.g. ">=55% detected · 45–55% borderline · <45% not detected"
     differential_diagnoses: list[str] = field(default_factory=list)
     supporting_evidence: list[str] = field(default_factory=list)
     recommended_actions: list[str] = field(default_factory=list)

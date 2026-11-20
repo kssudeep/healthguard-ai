@@ -253,12 +253,48 @@ if "result" in st.session_state:
     m3.metric("Reflection Loops", result.get("reflection_loops", 0))
     m4.metric("Pipeline Time", f"{result.get('total_time_ms', 0)/1000:.1f}s")
 
+    # Primary diagnosis + a deterministic check of it against the X-ray scores
+    st.subheader("🎯 Primary Diagnosis")
+    st.info(report.get("primary_diagnosis", "N/A"))
+    verdict, check = report.get("imaging_verdict"), report.get("imaging_check_summary", "")
+    if verdict == "supports":
+        st.success(f"🩻 X-ray supports this diagnosis — {check}")
+    elif verdict == "does_not_support":
+        st.warning(f"🩻 The X-ray does **not** show this — {check} "
+                   "This diagnosis is based on the symptoms, not the image.")
+    elif verdict == "inconclusive":
+        st.warning(f"🩻 X-ray is inconclusive for this diagnosis — {check}")
+    elif verdict == "not_assessed":
+        st.info(f"🩻 {check}")
+
+    # Imaging vs symptoms, side by side
+    col_x, col_s = st.columns(2)
+    with col_x:
+        st.subheader("🩻 What the X-ray shows")
+        st.write(report.get("imaging_impression", ""))
+        scores = report.get("imaging_scores") or {}
+        status = report.get("imaging_status") or {}
+        if scores:
+            ranked = sorted(scores.items(), key=lambda x: -x[1])
+            for k, v in ranked:
+                if status.get(k) == "detected":
+                    st.markdown(f"- **{k.replace('_', ' ')}** {v:.0%} — detected")
+            borderline = [f"{k.replace('_', ' ')} {v:.0%}" for k, v in ranked if status.get(k) == "borderline"]
+            if borderline:
+                # On the Montgomery test set 96% of normal X-rays had at least one borderline finding
+                st.caption("Borderline (indeterminate, common on normal X-rays): " + ", ".join(borderline))
+            with st.expander("All X-ray finding scores"):
+                st.caption(report.get("imaging_bands", ""))
+                st.table({"Finding": [k.replace("_", " ") for k, _ in ranked],
+                          "Score": [f"{v:.0%}" for _, v in ranked],
+                          "Status": [status.get(k, "") for k, _ in ranked]})
+    with col_s:
+        st.subheader("🩺 What the symptoms suggest")
+        st.write(report.get("clinical_impression", ""))
+
     # Main report content
     col_r1, col_r2 = st.columns(2)
     with col_r1:
-        st.subheader("🎯 Primary Diagnosis")
-        st.info(report.get("primary_diagnosis", "N/A"))
-
         st.subheader("🔀 Differential Diagnoses")
         for d in report.get("differential_diagnoses", []):
             st.markdown(f"- {d}")

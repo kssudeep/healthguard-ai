@@ -392,9 +392,13 @@ def run_vision_agent(state: ClinicalState) -> ClinicalState:
             cls: float(score)
             for cls, score in zip(PATHOLOGY_CLASSES, predictions)
         }
-        # Findings the model calls present: at/above its operating threshold (0.5)
-        threshold = settings.VISION_CONFIDENCE_THRESHOLD
-        significant = {k: v for k, v in pathology_scores.items() if v >= threshold}
+        # Clearly detected (>= threshold + margin) vs borderline (within the margin
+        # of the threshold). A score of 0.500 vs 0.498 is a coin flip, so borderline
+        # findings are never reported as present.
+        from agents.orchestrator.imaging_check import BORDERLINE, DETECTED, score_status
+
+        significant = {k: v for k, v in pathology_scores.items() if score_status(v) == DETECTED}
+        borderline = {k: v for k, v in pathology_scores.items() if score_status(v) == BORDERLINE}
         top_finding = max(pathology_scores, key=pathology_scores.get)
         top_confidence = pathology_scores[top_finding]
 
@@ -414,6 +418,8 @@ def run_vision_agent(state: ClinicalState) -> ClinicalState:
         # 7. Build findings object
         findings = VisionFindings(
             pathologies=significant,
+            borderline=borderline,
+            scores=pathology_scores,
             top_finding=top_finding,
             confidence=top_confidence,
             gradcam_heatmap_path=gradcam_path,
@@ -445,8 +451,9 @@ def run_vision_agent(state: ClinicalState) -> ClinicalState:
                 "agent": "vision_agent",
                 "content": (
                     f"Vision analysis complete. Highest-scoring finding: {top_finding} "
-                    f"(score {top_confidence:.1%}; ≥{threshold:.0%} = detected). "
-                    f"Detected findings: {', '.join(list(significant.keys())[:3]) or 'none'}."
+                    f"(score {top_confidence:.1%}). "
+                    f"Detected findings: {', '.join(list(significant.keys())[:3]) or 'none'}. "
+                    f"Borderline: {', '.join(list(borderline.keys())[:3]) or 'none'}."
                 ),
             }],
         }

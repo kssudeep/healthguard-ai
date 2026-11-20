@@ -192,10 +192,21 @@ Current results on Montgomery (138 images, TB vs normal, "any finding detected")
 |---|---|---:|---:|
 | Built-in (0.5) | 0.884 (0.818–0.939) | 100% | 1% |
 | Calibrated on Shenzhen, 90% target | 0.899 (0.839–0.947) | 97% | 45% |
+| Calibrated, "detected" = ≥ 0.55 (what the app reports) | 0.899 | 50% | 98% |
 
 Thresholds don't fully transfer between hospitals (Infiltration still fires on
 41/80 Montgomery normals), so each deployment site needs its own calibration
 and validation.
+
+The app reports a finding as **detected** only at ≥ 0.55; 0.45–0.55 is
+**borderline** (indeterminate). On Montgomery, half the TB X-rays have a
+detected finding and the other half only borderline ones, while 96% of normal
+X-rays also have a borderline finding — so borderline findings carry little
+signal, and the report never treats them as present. Each report also gets a
+deterministic check of its diagnosis against the X-ray scores
+(`agents/orchestrator/imaging_check.py`), shown next to the diagnosis: e.g.
+"The X-ray does not show this — Not seen on X-ray: Pneumonia 4%,
+Consolidation 37%".
 
 ## Input validation
 

@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     REDIS_URL: str = "redis://localhost:6379"
     MLFLOW_TRACKING_URI: str = "http://mlflow:5000"
     VISION_CONFIDENCE_THRESHOLD: float = 0.5
+    # Scores within this margin of the threshold are "borderline", not "detected"
+    VISION_BORDERLINE_MARGIN: float = 0.05
     # Minimum CLIP probability that an upload is a chest X-ray (validation agent)
     XRAY_DETECTOR_THRESHOLD: float = 0.5
     RAG_TOP_K: int = 5

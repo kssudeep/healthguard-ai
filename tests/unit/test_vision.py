@@ -74,14 +74,16 @@ def _run_agent(tmp_path, scores):
         return vision.run_vision_agent(state), model
 
 
-def test_only_findings_at_or_above_threshold_are_reported(tmp_path):
+def test_detected_and_borderline_findings_are_separated(tmp_path):
     scores = [0.0] * 14
     scores[vision.PATHOLOGY_CLASSES.index("Effusion")] = 0.81
-    scores[vision.PATHOLOGY_CLASSES.index("Cardiomegaly")] = 0.50
-    scores[vision.PATHOLOGY_CLASSES.index("Mass")] = 0.49
+    scores[vision.PATHOLOGY_CLASSES.index("Cardiomegaly")] = 0.50   # on the threshold: borderline
+    scores[vision.PATHOLOGY_CLASSES.index("Mass")] = 0.49           # just under: borderline
     out, model = _run_agent(tmp_path, scores)
     f = out["vision_findings"]
-    assert set(f.pathologies) == {"Effusion", "Cardiomegaly"}
+    assert set(f.pathologies) == {"Effusion"}
+    assert set(f.borderline) == {"Cardiomegaly", "Mass"}
+    assert len(f.scores) == 14 and f.scores["Effusion"] == pytest.approx(0.81)
     assert f.top_finding == "Effusion"
     assert f.model_version == "fake-model"
     model.preprocess.assert_called_once()   # model-specific preprocessing is used
@@ -90,15 +92,17 @@ def test_only_findings_at_or_above_threshold_are_reported(tmp_path):
 def test_nothing_detected_is_reported_as_none(tmp_path):
     out, _ = _run_agent(tmp_path, [0.2] * 13 + [0.3])
     assert out["vision_findings"].pathologies == {}
+    assert out["vision_findings"].borderline == {}
     assert "Detected findings: none" in out["messages"][-1]["content"]
 
 
-def test_fallback_diagnosis_requires_a_detected_finding():
+def test_fallback_diagnosis_requires_a_clearly_detected_finding():
     from agents.orchestrator.synthesizer import _fallback_diagnosis
     from core.state.clinical_state import VisionFindings
 
-    assert _fallback_diagnosis(VisionFindings(top_finding="Effusion", confidence=0.8)) == "Effusion"
-    assert "No significant finding" in _fallback_diagnosis(VisionFindings(top_finding="Effusion", confidence=0.3))
+    assert _fallback_diagnosis(VisionFindings(pathologies={"Effusion": 0.8}, top_finding="Effusion")) == "Effusion"
+    borderline_only = VisionFindings(borderline={"Effusion": 0.51}, top_finding="Effusion", confidence=0.51)
+    assert "No definite abnormality" in _fallback_diagnosis(borderline_only)
     assert _fallback_diagnosis(None) == "Undetermined"
 
 
