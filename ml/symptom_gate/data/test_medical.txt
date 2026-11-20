@@ -1,0 +1,42 @@
+# HELD-OUT medical text (never used for training). Written separately from the
+# training lists, not as paraphrases of them.
+I've got a temperature and feel shivery
+there is a pain in my chest on the left side
+been coughing nonstop since Monday
+breathing feels hard when I lie down
+my heart is pounding even at rest
+throwing up since last night
+can't keep food down
+my knee is swollen and stiff
+there's a rash spreading on my back
+it burns when I pee
+my vision went blurry suddenly
+I feel lightheaded and weak
+woke up drenched in sweat
+my kid has had a fever for 3 days
+spitting up blood when I cough
+my feet are puffy and swollen
+sharp pain under my ribs
+I keep wheezing at night
+my nose is blocked and I keep sneezing
+I have no energy and lost my appetite
+pain in my lower belly
+my gums are bleeding
+SOB on exertion
+cough + fever x5d
+CP radiating to jaw
+susp. pneumothorax
+eval for pleural effusion
+r/o pulmonary edema
+asymptomatic, screening for TB contact
+pre-operative assessment, no current symptoms
+hx of lung cancer, follow up imaging
+fell down stairs, chest wall pain
+persistent hoarse voice for a month
+trouble swallowing solid food
+severe itching all over my body
+my ear is ringing and painful
+anxious with chest tightness
+I have had diarrhea for two days
+painful periods and cramps
+a lump under my armpit

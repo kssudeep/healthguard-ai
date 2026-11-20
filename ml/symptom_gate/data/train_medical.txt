@@ -1,0 +1,79 @@
+# Medical text that must be ACCEPTED (training). One per line; '#' lines ignored.
+# Complements gretelai/symptom_to_diagnosis (long lay descriptions) with short,
+# clinical-shorthand, screening and non-chest complaints.
+i have fever
+I have a fever
+fever since yesterday
+high fever and chills
+my chest hurts
+chest pain when I breathe in
+I can't stop coughing
+coughing up yellow phlegm
+dry cough for a week
+I get out of breath climbing stairs
+shortness of breath at night
+wheezing and chest tightness
+I feel dizzy when I stand up
+headache for 2 days
+bad headache and stiff neck
+sore throat and runny nose
+my throat hurts when I swallow
+I feel very tired all the time
+lost 5 kg without trying
+night sweats for a month
+coughing blood this morning
+my legs are swollen
+my ankles swell by evening
+heart racing and palpitations
+fainted at work today
+I feel nauseous and threw up twice
+stomach ache after eating
+burning sensation when urinating
+itchy red rash on my arms
+joint pain in both knees
+lower back pain after lifting
+blurred vision in left eye
+toothache and swollen gum
+ear pain and fever in my child
+my baby has a cough and fever
+I feel anxious and cannot sleep
+numbness in my right hand
+painful swallowing
+lump in my neck
+I have chills and body aches
+SOB x 3 days
+c/o productive cough and fever
+pt with pleuritic CP
+DOE and orthopnea
+fever, cough, malaise
+hemoptysis x2 episodes
+R/O pneumonia
+rule out TB, chronic cough
+known COPD, worsening dyspnea
+CHF exacerbation, leg edema
+follow-up of right lower lobe pneumonia
+post-op day 2, low sats
+pre-op chest x-ray, asymptomatic
+routine pre-employment screening, no symptoms
+annual check-up, no complaints
+denies chest pain, has cough
+no fever but persistent cough
+fell off a ladder, rib pain
+chest trauma after car accident
+smoker with weight loss and cough
+recent travel, fever and cough
+COVID positive, breathing difficulty
+asthma attack, wheezing
+child with stridor and barking cough
+elderly man confused and febrile
+sudden sharp chest pain and breathlessness
+patient complains of fatigue and pallor
+severe abdominal cramps and diarrhea
+vomiting and dehydration
+my eyes are red and itchy
+tingling in feet
+painful swollen joint in my big toe
+skin peeling on my hands
+frequent urination and thirst
+I've had a migraine for three days
+pressure in my chest radiating to my arm

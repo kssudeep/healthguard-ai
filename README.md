@@ -207,10 +207,18 @@ and symptom text with nothing clinical in it:
   All 800 Montgomery + Shenzhen X-rays scored ≥ 0.997; screenshots and photos
   ≤ 0.05 (threshold 0.5). Re-measure with:
   `$RUN python scripts/evaluate_xray_detector.py --xrays "/data/montgomery/images/*.png" "/data/shenzhen/images/*.png" --others "/data/your_screenshots/*.png"`
-- **Symptoms:** needs a symptom from the curated chest-focused lexicon, a chest
-  condition under investigation ("rule out pneumonia"), or "no symptoms /
-  routine screening". A single symptom with no duration ("I have fever") is
-  accepted with a warning asking for more detail.
+- **Symptoms:** a classifier decides whether the text describes medical
+  symptoms (logistic regression on the RAG agent's PubMedBERT sentence
+  embeddings, `config/symptom_gate.json`). Trained on 853 real patient symptom
+  descriptions ([gretelai/symptom_to_diagnosis](https://huggingface.co/datasets/gretelai/symptom_to_diagnosis),
+  Apache-2.0) plus short/clinical and everyday sentences in
+  `ml/symptom_gate/data/`. On held-out data it accepts 100% of patient
+  descriptions (a keyword list managed 61%) and, on a final test set written
+  before tuning, accepts 92.5% of medical text and rejects 97.4% of
+  non-medical text ("I want to go on vacation" is rejected). A single symptom
+  with no duration ("I have fever") is accepted with a warning asking for more
+  detail. Retrain after editing the example files:
+  `$RUN python scripts/train_symptom_gate.py --gretel-dir /data/symptom_to_diagnosis`
 
 ## Author
 Sudeep K S | MS Applied AI, Northeastern University

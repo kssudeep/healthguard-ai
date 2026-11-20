@@ -16,13 +16,23 @@ from PIL import Image, ImageDraw
 from agents.nlp_agent import agent as nlp
 from agents.validation_agent import agent as val
 
-CLIP_CACHED = bool(glob.glob(os.path.expanduser("~/.cache/huggingface/hub/models--openai--clip-vit-base-patch32/snapshots/*")))
+HF = os.path.expanduser("~/.cache/huggingface/hub/")
+CLIP_CACHED = bool(glob.glob(HF + "models--openai--clip-vit-base-patch32/snapshots/*"))
 needs_clip = pytest.mark.skipif(not CLIP_CACHED, reason="CLIP weights not cached")
+GATE_READY = bool(glob.glob(HF + "models--pritamdeka--S-PubMedBert-MS-MARCO/snapshots/*")) and val.SYMPTOM_GATE_PATH.exists()
+needs_gate = pytest.mark.skipif(not GATE_READY, reason="embedding model not cached or no trained gate")
 
 
 @pytest.fixture(autouse=True)
 def no_ner_model():
     with patch.object(nlp, "get_ner_pipeline", return_value=lambda text: []):
+        yield
+
+
+@pytest.fixture
+def no_trained_gate():
+    """Lexicon fallback (what happens without config/symptom_gate.json)."""
+    with patch.object(val, "medical_text_probability", return_value=None):
         yield
 
 
@@ -98,18 +108,18 @@ def test_real_detector_rejects_non_xrays(name, image):
     ("I am sad and stressed about exams", False, 0),
     ("short", False, 0),
 ])
-def test_validate_symptoms(text, valid, n_warnings):
+def test_lexicon_fallback_gate(no_trained_gate, text, valid, n_warnings):
     r = val.validate_symptoms(text)
     assert r.is_valid is valid, r.message
     assert len(r.warnings) == n_warnings, r.warnings
 
 
-def test_single_symptom_warning_names_the_symptom():
+def test_single_symptom_warning_names_the_symptom(no_trained_gate):
     r = val.validate_symptoms("i have fever")
     assert "fever" in r.warnings[0] and "how long" in r.warnings[0]
 
 
-def test_ner_only_symptoms_do_not_pass_the_gate():
+def test_ner_only_symptoms_do_not_pass_the_fallback_gate(no_trained_gate):
     # The real NER model tags "making a noise" (and "hungry", "sad") as Sign_symptom at ~0.99.
     text = "My car is making a noise"
     fake = lambda t: [{"entity_group": "Sign_symptom", "word": "making a noise", "start": 10, "end": 24, "score": 1.0}]  # noqa: E731
@@ -117,7 +127,62 @@ def test_ner_only_symptoms_do_not_pass_the_gate():
         assert not val.validate_symptoms(text).is_valid
 
 
-def test_warnings_are_passed_through_run_validation_agent():
+# ── Trained symptom gate ──────────────────────────────────────────────────────
+
+def test_trained_gate_decides_over_the_lexicon():
+    # Classifier says not medical -> rejected even though "tired" is a lexicon symptom
+    with patch.object(val, "medical_text_probability", return_value=0.1):
+        r = val.validate_symptoms("I'm tired of my job and want a vacation")
+    assert not r.is_valid and "medical symptoms" in r.message
+    # Classifier says medical -> accepted even though nothing is in the lexicon
+    with patch.object(val, "medical_text_probability", return_value=0.9):
+        assert val.validate_symptoms("my gums keep bleeding when I brush").is_valid
+
+
+def test_warnings_still_come_from_the_lexicon_when_the_gate_accepts():
+    with patch.object(val, "medical_text_probability", return_value=0.95):
+        r = val.validate_symptoms("i have fever")
+    assert r.is_valid and r.warnings and "fever" in r.warnings[0]
+
+
+def test_symptom_count_for_warnings_includes_ner_symptoms():
+    # "rash" isn't in the lexicon; the warning must not say "only one symptom (fever)"
+    text = "my child has a rash and fever"
+    fake = lambda t: [{"entity_group": "Sign_symptom", "word": "rash", "start": 15, "end": 19, "score": 0.99}]  # noqa: E731
+    with patch.object(nlp, "get_ner_pipeline", return_value=fake), \
+         patch.object(val, "medical_text_probability", return_value=0.99):
+        r = val.validate_symptoms(text)
+    assert r.is_valid and r.warnings == []
+
+
+def test_medical_text_probability_is_a_logistic_on_the_embedding(tmp_path, monkeypatch):
+    import json
+
+    gate = tmp_path / "gate.json"
+    gate.write_text(json.dumps({"embedding_model": "fake", "coef": [2.0, -1.0], "intercept": 0.5, "threshold": 0.5}))
+    monkeypatch.setattr(val, "SYMPTOM_GATE_PATH", gate)
+    with patch.object(val, "embed_texts", return_value=np.array([[1.0, 0.5]], dtype=np.float32)):
+        p = val.medical_text_probability("anything")
+    assert p == pytest.approx(1 / (1 + np.exp(-(2.0 - 0.5 + 0.5))))
+    monkeypatch.setattr(val, "SYMPTOM_GATE_PATH", tmp_path / "missing.json")
+    assert val.medical_text_probability("anything") is None
+
+
+@needs_gate
+@pytest.mark.parametrize("text,medical", [
+    # New phrasings, in no training or test file
+    ("I'm planning a vacation in Kerala next month", False),
+    ("can you book a table for two at 8", False),
+    ("my laptop fan is really loud", False),
+    ("my throat is sore and I have a fever", True),
+    ("my leg hurts after a fall", True),
+    ("breathing is difficult since this morning", True),
+])
+def test_real_trained_gate(text, medical):
+    assert val.validate_symptoms(text).is_valid is medical
+
+
+def test_warnings_are_passed_through_run_validation_agent(no_trained_gate):
     with patch.object(val, "chest_xray_probability", return_value=(0.99, "a photograph")):
         r = val.run_validation_agent(_grey(), "i have fever")
     assert r.is_valid and r.warnings

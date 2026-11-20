@@ -84,11 +84,13 @@ TEST_API_KEY = "test-api-key"
 @pytest.fixture(autouse=True)
 def fake_models():
     """The synthetic test images aren't real X-rays, so the CLIP detector is faked
-    to say they are; individual tests override it. NER is faked so CI downloads nothing."""
+    to say they are; individual tests override it. NER and the symptom gate are
+    faked so CI downloads nothing (the gate calls anything mentioning pizza non-medical)."""
     from agents.nlp_agent import agent as nlp
     from agents.validation_agent import agent as val
 
     with patch.object(val, "chest_xray_probability", return_value=(0.99, "a photograph")) as detector, \
+         patch.object(val, "medical_text_probability", side_effect=lambda t: 0.02 if "pizza" in t else 0.97), \
          patch.object(nlp, "get_ner_pipeline", return_value=lambda text: []):
         yield detector
 
@@ -172,7 +174,7 @@ class TestAnalyseUpload:
     def test_text_without_symptoms_is_rejected(self, client):
         resp = _post(client, "chest.png", _xray_like_png(), symptoms="I am hungry today and want pizza")
         assert resp.status_code == 400
-        assert "No symptoms relevant to a chest X-ray" in resp.json()["detail"]
+        assert "doesn't look like a description of medical symptoms" in resp.json()["detail"]
 
     def test_pipeline_task_does_not_block_event_loop(self):
         # An async background task running the (blocking) pipeline freezes every

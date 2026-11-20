@@ -1,0 +1,42 @@
+# FINAL held-out medical text. Written before the second training round and not
+# looked at while tuning; the test_*.txt sets were seen during round 1.
+I have a high temperature and a cough
+my chest feels heavy
+can't catch my breath walking to the car
+coughing up green stuff
+my head is pounding
+I've been vomiting all morning
+there is blood in my stool
+my back has been aching for weeks
+I feel feverish and achy
+my throat is scratchy and sore
+having trouble breathing tonight
+my son keeps coughing at night
+I feel faint and sweaty
+sharp stabbing pain when I breathe deeply
+my wrist is swollen after a fall
+red itchy patches on my legs
+I pee a lot and I'm always thirsty
+I have the chills and a runny nose
+I'm losing weight and sweating at night
+lips look bluish
+dyspnoea worsening over 2 weeks
+productive cough, purulent sputum
+? consolidation right base
+query pneumonia, febrile
+chest x-ray for persistent cough
+evaluate for cardiomegaly, ankle oedema
+known asthma, acute wheeze
+screening chest film, TB exposure
+routine follow-up, sarcoidosis
+post-intubation, check tube position
+my ankles are swollen and I'm short of breath
+pain in my side when I cough
+I passed out this morning
+my heartbeat feels irregular
+burning pain in my chest after eating
+I have a nosebleed that won't stop
+my hands shake all the time
+I keep forgetting things lately
+fever and rash in my toddler
+earache and blocked ears

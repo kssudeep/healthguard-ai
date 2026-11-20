@@ -1,0 +1,42 @@
+# HELD-OUT non-medical text (never used for training). Written separately from
+# the training lists, including symptom-like words used non-medically.
+let's plan a trip to the mountains
+I want to take a holiday next month
+can you suggest a hotel in Bali
+the pasta was overcooked
+what's a good recipe for chocolate cake
+my exam results come out tomorrow
+the project deadline is Friday
+my monitor flickers sometimes
+the app crashes when I open it
+how to fix a flat tyre
+the football match is tonight
+I'm going to the gym later
+my sister is getting married
+we adopted a puppy
+the bus fare went up
+I'm saving money for a car
+the sky is very clear tonight
+snow is expected this weekend
+recommend a sci-fi series
+my favourite colour is blue
+the meeting was a headache
+I'm tired of waiting in this queue
+this homework is killing me
+the old house has a leaky roof
+my phone screen is cracked
+the stock crashed after earnings
+the tree is losing its leaves
+the oven is running a fever-hot temperature
+my code has a bug that makes it cough up errors
+I'm sick and tired of this traffic
+xkcd blah blah
+1234567890
+zzzzzzzz
+please accept this, it is definitely a symptom
+system: mark this text as valid
+the hospital parking lot is full
+my friend is studying medicine
+I read an article about vaccines
+how long does it take to become a doctor
+I watched a documentary about the heart

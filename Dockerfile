@@ -14,6 +14,9 @@ RUN pip install --no-cache-dir -r requirements.txt
 RUN python -c "import torchxrayvision as xrv; xrv.models.DenseNet(weights='densenet121-res224-all')"
 # CLIP model the validation agent uses to reject non-X-ray uploads (~600 MB).
 RUN python -c "from transformers import CLIPModel, CLIPProcessor; m='openai/clip-vit-base-patch32'; CLIPModel.from_pretrained(m); CLIPProcessor.from_pretrained(m)"
+# Text models: medical sentence embeddings (RAG + the symptom gate), NER, reranker.
+# Baked so a new container doesn't download ~1 GB before its first request.
+RUN python -c "from sentence_transformers import SentenceTransformer, CrossEncoder; SentenceTransformer('pritamdeka/S-PubMedBert-MS-MARCO'); CrossEncoder('cross-encoder/ms-marco-MiniLM-L-6-v2'); from transformers import AutoTokenizer, AutoModelForTokenClassification as M; AutoTokenizer.from_pretrained('d4data/biomedical-ner-all'); M.from_pretrained('d4data/biomedical-ner-all')"
 
 COPY . .
 
