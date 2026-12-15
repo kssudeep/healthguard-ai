@@ -5,7 +5,6 @@ No network: requests are built and run through the client's hooks, not sent.
 
 from unittest.mock import MagicMock, patch
 
-import httpx
 import pytest
 from huggingface_hub import get_session
 
@@ -19,8 +18,12 @@ from core.http_timeouts import (
 )
 
 
-def _prepare(timeout) -> httpx.Request:
-    """Builds a Hub request the way huggingface_hub does and runs the client's request hooks on it."""
+def _prepare(timeout):
+    """Builds a Hub request the way huggingface_hub does and runs the client's request hooks on it.
+
+    The client is httpx (huggingface_hub 1.x) or httpx2 (2.x): pass timeouts as
+    numbers or (connect, read, write, pool) tuples, which both accept.
+    """
     client = get_session()
     request = client.build_request("GET", "https://huggingface.co/api/models/x", timeout=timeout)
     for hook in client.event_hooks["request"]:
@@ -36,16 +39,16 @@ class TestHubTimeouts:
 
     def test_request_without_timeout_gets_default(self):
         # repo_info/model_info pass timeout=None: the call that hung on startup
-        assert _prepare(timeout=None).extensions["timeout"] == HF_HUB_TIMEOUT.as_dict()
+        assert _prepare(timeout=None).extensions["timeout"] == HF_HUB_TIMEOUT
 
     def test_explicit_timeout_is_kept(self):
         # Downloads pass their own timeout; it must not be replaced
-        assert _prepare(timeout=10).extensions["timeout"] == httpx.Timeout(10).as_dict()
+        assert _prepare(timeout=10).extensions["timeout"] == dict.fromkeys(HF_HUB_TIMEOUT, 10)
 
     def test_only_unset_phases_are_filled(self):
-        timeouts = _prepare(timeout=httpx.Timeout(5.0, read=None)).extensions["timeout"]
+        timeouts = _prepare(timeout=(5.0, None, 5.0, 5.0)).extensions["timeout"]
         assert timeouts["connect"] == 5.0
-        assert timeouts["read"] == HF_HUB_TIMEOUT.read
+        assert timeouts["read"] == HF_HUB_TIMEOUT["read"]
 
     def test_hub_request_hook_still_runs(self):
         # The Hub's own hook (offline mode, request IDs) must survive the wrapping

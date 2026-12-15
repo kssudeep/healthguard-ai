@@ -44,11 +44,13 @@ GEMINI_TIMEOUT_S = 30.0
 # On a timeout the Hub uses the commit hash cached on disk, so models that are
 # already downloaded still load. Downloads set their own timeout (10 s,
 # HF_HUB_DOWNLOAD_TIMEOUT) and are left alone.
-HF_HUB_TIMEOUT = httpx.Timeout(30.0, connect=10.0)
+# A plain dict (seconds per phase), not an httpx.Timeout: huggingface_hub 1.x
+# uses httpx, 2.x uses its fork httpx2, and both read this per-request format.
+HF_HUB_TIMEOUT = {"connect": 10.0, "read": 30.0, "write": 30.0, "pool": 30.0}
 
 
-def _fill_missing_timeouts(request: httpx.Request) -> None:
-    """httpx request hook: gives any phase (connect/read/write/pool) with no limit the Hub default.
+def _fill_missing_timeouts(request) -> None:
+    """Request hook (httpx or httpx2): gives any phase with no limit the Hub default.
 
     Done per request because the Hub passes timeout=None explicitly, which
     overrides a timeout set on the client.
@@ -56,11 +58,12 @@ def _fill_missing_timeouts(request: httpx.Request) -> None:
     current = request.extensions.get("timeout", {})
     request.extensions["timeout"] = {
         phase: current.get(phase) if current.get(phase) is not None else default
-        for phase, default in HF_HUB_TIMEOUT.as_dict().items()
+        for phase, default in HF_HUB_TIMEOUT.items()
     }
 
 
-def _hf_client_with_timeouts() -> httpx.Client:
+def _hf_client_with_timeouts():
+    """The Hub's default client (httpx or httpx2) plus _fill_missing_timeouts."""
     client = default_client_factory()
     hooks = client.event_hooks
     client.event_hooks = {**hooks, "request": [*hooks["request"], _fill_missing_timeouts]}
