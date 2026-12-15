@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from core.state.clinical_state import ClinicalState, ClinicalReport
 from monitoring.mlflow_tracking.tracker import MLflowTracker
 from config.settings import settings
+from core.http_timeouts import GEMINI_TIMEOUT_S
 from agents.orchestrator.imaging_check import (
     check_diagnosis_against_imaging,
     describe_imaging,
@@ -181,6 +182,7 @@ def run_synthesizer(state: ClinicalState) -> ClinicalState:
             max_output_tokens=8192,
             thinking_budget=1024,
             response_mime_type="application/json",
+            timeout=GEMINI_TIMEOUT_S,
         )
 
         prompt = build_synthesis_prompt(state)
