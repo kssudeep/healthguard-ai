@@ -7,6 +7,14 @@ RUN apt-get update && apt-get install -y \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
+# pip gives up after 15 s without data by default; one stalled download then
+# fails the whole build.
+ENV PIP_DEFAULT_TIMEOUT=120
+# CPU-only torch, as in CI: the default Linux wheel is a CUDA build that brings
+# ~3 GB of CUDA libraries, and the app runs on CPU (Docker on a Mac has no GPU).
+# Same versions as requirements.txt, so the next install keeps them.
+RUN pip install --no-cache-dir $(grep -E '^(torch|torchvision)==' requirements.txt) \
+        --index-url https://download.pytorch.org/whl/cpu
 RUN pip install --no-cache-dir -r requirements.txt
 
 # Bake the pretrained chest X-ray weights (~30 MB) into the image so containers
