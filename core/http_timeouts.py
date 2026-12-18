@@ -33,11 +33,13 @@ GROQ_MAX_RETRIES = 2
 
 # Synthesizer's Gemini call. google-genai has one timeout for the whole request
 # (connecting and generating), so it must cover writing a full report: those
-# take 2-8 s. A dropped connection costs this long before the SDK retries on a
-# new connection. Retries stay at langchain's default (6 attempts in total),
-# which also rides out the free tier's 429 rate limits; if every attempt fails,
-# the synthesizer marks the job failed.
-GEMINI_TIMEOUT_S = 30.0
+# usually take 2-8 s, but over 70 s when Gemini is under high demand (30 s
+# failed those with 504 DEADLINE_EXCEEDED). A dropped connection costs this
+# long before the SDK retries on a new connection. Retries stay at langchain's
+# default (6 attempts in total), which also rides out the free tier's 429 rate
+# limits; if every attempt fails (about 9 minutes at worst), the synthesizer
+# marks the job failed.
+GEMINI_TIMEOUT_S = 90.0
 
 # Hub requests that set no timeout of their own, such as the repo_info call
 # transformers makes on every from_pretrained to resolve the model revision.
