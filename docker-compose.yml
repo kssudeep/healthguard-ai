@@ -14,7 +14,10 @@ services:
       - MLFLOW_TRACKING_URI=http://mlflow:5000
     volumes:
       - .:/app
-      - /tmp/healthguard:/tmp/healthguard
+      # Uploads and Grad-CAM images. A named volume, not the host's /tmp:
+      # macOS deletes idle /tmp entries after ~3 days, which left the mount
+      # pointing at a deleted directory and made every upload fail with a 500.
+      - healthguard_tmp:/tmp/healthguard
     depends_on:
       - redis
       - mlflow
@@ -60,3 +63,4 @@ services:
 volumes:
   redis_data:
   mlflow_data:
+  healthguard_tmp:

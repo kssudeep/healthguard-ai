@@ -25,6 +25,7 @@ from core.state.clinical_state import (
 )
 from monitoring.mlflow_tracking.tracker import MLflowTracker
 from config.settings import settings
+from core.http_timeouts import GROQ_MAX_RETRIES, GROQ_TIMEOUT
 
 logger = logging.getLogger(__name__)
 
@@ -128,6 +129,8 @@ def llm_hallucination_check(
             groq_api_key=settings.GROQ_API_KEY,
             temperature=0.1,
             max_tokens=400,
+            request_timeout=GROQ_TIMEOUT,
+            max_retries=GROQ_MAX_RETRIES,
         )
 
         vision_summary = (

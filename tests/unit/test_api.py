@@ -183,6 +183,34 @@ class TestAnalyseUpload:
         assert not inspect.iscoroutinefunction(main._run_pipeline_task)
 
 
+# ── Job results ───────────────────────────────────────────────────────────────
+
+class TestJobResults:
+    @staticmethod
+    def _run_job(client, pipeline_result):
+        main.run_pipeline.return_value = pipeline_result
+        resp = _post(client, "chest.png", _xray_like_png())
+        assert resp.status_code == 200, resp.text
+        # TestClient runs the background task before returning, so the job has finished
+        return client.get(f"/api/v1/results/{resp.json()['job_id']}").json()
+
+    def test_job_with_report_is_complete(self, client):
+        job = self._run_job(client, {"report": {"primary_diagnosis": "Pneumonia"}})
+        assert job["status"] == "complete"
+        assert job["result"]["report"]["primary_diagnosis"] == "Pneumonia"
+
+    def test_job_without_report_fails_with_reason(self, client):
+        # e.g. Gemini timed out: an error, not "complete" with an empty report
+        job = self._run_job(client, {"error": "Pipeline failed", "error_log": ["Synthesizer: timed out"]})
+        assert job["status"] == "failed"
+        assert job["error"] == "Synthesizer: timed out"
+
+    def test_job_without_report_or_error_log_still_fails(self, client):
+        job = self._run_job(client, {"error": "Pipeline failed", "error_log": []})
+        assert job["status"] == "failed"
+        assert job["error"] == "Pipeline failed"
+
+
 # ── /health ───────────────────────────────────────────────────────────────────
 
 class TestHealth:

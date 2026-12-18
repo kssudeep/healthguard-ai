@@ -31,8 +31,9 @@ jobs:
 
       - name: Install dependencies
         run: |
-          # CPU-only torch — the default Linux wheel pulls in several GB of CUDA libraries
-          pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          # CPU-only torch — the default Linux wheel pulls in several GB of CUDA libraries.
+          # Same versions as requirements.txt, or the next line would replace them.
+          pip install $(grep -E '^(torch|torchvision)==' requirements.txt) --index-url https://download.pytorch.org/whl/cpu
           pip install -r requirements.txt pytest ruff==0.17.6
 
       - name: Lint

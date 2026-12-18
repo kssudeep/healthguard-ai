@@ -218,6 +218,11 @@ def _run_pipeline_task(
                 patient_age=patient_age,
                 patient_sex=patient_sex,
             )
+        if not result.get("report"):
+            # run_pipeline returns {"error", "error_log"} when no report was produced
+            # (e.g. the synthesizer's Gemini call failed). Fail the job so the UI shows
+            # why, instead of "Analysis complete!" over an empty report.
+            raise RuntimeError("; ".join(result.get("error_log") or [result.get("error", "No report was produced")]))
         _job_store[job_id].update({
             "status": "complete",
             "result": result,

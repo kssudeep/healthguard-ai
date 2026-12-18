@@ -105,6 +105,10 @@ st.divider()
 submit = st.button("🚀 Run Clinical Analysis", type="primary", use_container_width=True)
 
 if submit:
+    # A new submission replaces the previous report, even if it fails: otherwise
+    # the next rerun shows the last patient's report under the new inputs.
+    st.session_state.pop("result", None)
+
     # ── Client-side validation ────────────────────────────────────────────
     validation_errors = []
 
